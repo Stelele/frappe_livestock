@@ -81,16 +81,10 @@ def make_broiler_setup() -> dict:
 
 	brooder_group = _warehouse("T-Brooder House", company, is_group=1)
 	grow_group = _warehouse("T-Grow House", company, is_group=1)
-	brooder_slots = [_warehouse(s, company, brooder_group) for s in ("Side A", "Side B")]
-	# slot names repeat across groups, so create grow slots explicitly under their own parent
-	grow_slots = []
-	for s in ("Side A", "Side B"):
-		existing = frappe.db.get_value("Warehouse", {"warehouse_name": s, "parent_warehouse": grow_group})
-		grow_slots.append(existing or _warehouse(s, company, grow_group))
-	for slot in brooder_slots:
-		frappe.db.set_value("Warehouse", slot, "livestock_house_role", "T-Brooder")
-	for slot in grow_slots:
-		frappe.db.set_value("Warehouse", slot, "livestock_house_role", "T-Grow House")
+	for group, role in ((brooder_group, "T-Brooder"), (grow_group, "T-Grow House")):
+		frappe.db.set_value("Warehouse", group, "livestock_house_role", role)
+	brooder_slots = [_warehouse(s, company, brooder_group) for s in ("T-Brooder Side A", "T-Brooder Side B")]
+	grow_slots = [_warehouse(s, company, grow_group) for s in ("T-Grow Side A", "T-Grow Side B")]
 
 	selling_warehouse = _warehouse("T-Shop", company)
 
