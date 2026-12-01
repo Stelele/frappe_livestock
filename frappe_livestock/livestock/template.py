@@ -1,0 +1,117 @@
+import frappe
+from frappe import _
+
+WORKSTATION_TYPE = "Livestock House"
+
+
+def week_operation_name(template: str, week: int) -> str:
+	return f"{template} W{week:02d}"
+
+
+def get_stage(template: str, idx: int) -> frappe._dict:
+	doc = frappe.get_cached_doc("Livestock Template", template)
+	return frappe._dict(doc.stages[idx].as_dict())
+
+
+def validate_stages(template_doc) -> None:
+	previous = None
+	for stage in template_doc.stages:
+		if previous is None:
+			if stage.from_item != template_doc.stocking_item:
+				frappe.throw(_("Row {0}: first stage must start from the stocking item").format(stage.idx))
+		else:
+			if stage.start_week != previous.end_week + 1:
+				frappe.throw(_("Row {0}: stage weeks must be contiguous").format(stage.idx))
+			if stage.from_item != previous.stage_item:
+				frappe.throw(_("Row {0}: From Item must be the previous stage item").format(stage.idx))
+		if not frappe.db.get_value("Item", stage.stage_item, "has_batch_no"):
+			frappe.throw(
+				_("Row {0}: stage item {1} must be batch tracked").format(stage.idx, stage.stage_item)
+			)
+		previous = stage
+
+
+def ensure_workstation_type() -> str:
+	if not frappe.db.exists("Workstation Type", WORKSTATION_TYPE):
+		frappe.get_doc(
+			{"doctype": "Workstation Type", "workstation_type": WORKSTATION_TYPE, "hour_rate": 0}
+		).insert(ignore_permissions=True)
+	return WORKSTATION_TYPE
+
+
+def ensure_week_operations(template_doc) -> None:
+	tasks = {}
+	for row in sorted(template_doc.week_tasks, key=lambda r: (r.week, r.idx)):
+		tasks.setdefault(row.week, []).append(row.task)
+	weeks = [w for s in template_doc.stages for w in range(s.start_week, s.end_week + 1)]
+	for week in sorted(set(weeks)):
+		name = week_operation_name(template_doc.name, week)
+		description = "\n".join(tasks.get(week, [])) or name
+		if frappe.db.exists("Operation", name):
+			frappe.db.set_value("Operation", name, "description", description)
+		else:
+			frappe.get_doc(
+				{"doctype": "Operation", "__newname": name, "name": name, "description": description}
+			).insert(ignore_permissions=True)
+
+
+def _signature(stage, template_doc):
+	return (
+		stage.stage_item,
+		[(stage.from_item, 1)],
+		[(week_operation_name(template_doc.name, w), w) for w in range(stage.start_week, stage.end_week + 1)],
+	)
+
+
+def _bom_signature(bom):
+	return (
+		bom.item,
+		[(r.item_code, r.qty) for r in bom.items],
+		[(r.operation, r.sequence_id) for r in bom.operations],
+	)
+
+
+def _make_bom(stage, template_doc):
+	bom = frappe.get_doc(
+		{
+			"doctype": "BOM",
+			"item": stage.stage_item,
+			"quantity": 1,
+			"company": frappe.defaults.get_defaults().get("company")
+			or frappe.db.get_single_value("Global Defaults", "default_company")
+			or frappe.db.get_value("Company", {}, "name"),
+			"with_operations": 1,
+			"is_active": 1,
+			"is_default": 1,
+			"items": [{"item_code": stage.from_item, "qty": 1}],
+			"operations": [
+				{
+					"operation": week_operation_name(template_doc.name, w),
+					"sequence_id": w,
+					"workstation_type": WORKSTATION_TYPE,
+					"time_in_mins": 1,
+					"hour_rate": 0,
+				}
+				for w in range(stage.start_week, stage.end_week + 1)
+			],
+		}
+	)
+	bom.insert(ignore_permissions=True)
+	bom.submit()
+	return bom.name
+
+
+def sync_template(template_doc) -> None:
+	ensure_workstation_type()
+	ensure_week_operations(template_doc)
+	for stage in template_doc.stages:
+		wanted = _signature(stage, template_doc)
+		current = stage.bom
+		if current and frappe.db.get_value("BOM", current, ["docstatus", "is_active"]) == (1, 1):
+			if _bom_signature(frappe.get_doc("BOM", current)) == wanted:
+				continue
+		new = _make_bom(stage, template_doc)
+		if current and current != new:
+			frappe.db.set_value("BOM", current, {"is_default": 0, "is_active": 0})
+		stage.bom = new
+		frappe.db.set_value("Livestock Template Stage", stage.name, "bom", new)
