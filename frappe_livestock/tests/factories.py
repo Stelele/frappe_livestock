@@ -1,5 +1,8 @@
 import erpnext
 import frappe
+from frappe.tests.classes.context_managers import freeze_time
+
+from frappe_livestock.livestock import stage_change
 
 PREFIX = "T-"
 
@@ -149,3 +152,22 @@ def receive_chicks(qty: int, posting_date: str, rate: float = 1.0) -> str:
 	doc.insert(ignore_permissions=True)
 	doc.submit()
 	return doc.name
+
+
+def run_to_selling(qty: int, placement_date: str, grow_on: str, sell_on: str) -> str:
+	"""Receive `qty` chicks and confirm both stage moves, so the batch is Selling; returns its code.
+
+	The confirms run with time frozen at their dates (ERPNext rejects future posting dates).
+	"""
+	template = make_broiler_setup()["template"]
+	receive_chicks(qty, placement_date)
+	code = frappe.db.get_value(
+		"Project",
+		{"livestock_template": template, "livestock_placement_date": placement_date},
+		"name",
+		order_by="creation desc",
+	)
+	for on in (grow_on, sell_on):
+		with freeze_time(f"{on} 12:00:00"):
+			stage_change.confirm(code, on)
+	return code
