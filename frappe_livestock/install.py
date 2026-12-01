@@ -8,6 +8,15 @@ def after_install():
 
 def after_migrate():
 	set_defaults()
+	ensure_workstations()
+
+
+def ensure_workstations():
+	from frappe_livestock.livestock.housing import ensure_all_slot_workstations
+
+	company = frappe.db.get_single_value("Livestock Settings", "company") or erpnext.get_default_company()
+	if company:
+		ensure_all_slot_workstations(company)
 
 
 def set_defaults():

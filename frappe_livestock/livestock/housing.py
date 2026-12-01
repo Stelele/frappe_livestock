@@ -113,7 +113,7 @@ def housing_rows(company: str) -> list[dict]:
 					"role": group.livestock_house_role,
 					"slot": slot.name,
 					"occupied_by": occupied_by,
-					"batch_status": frappe.db.get_value("Project", occupied_by, "status")
+					"batch_status": frappe.db.get_value("Project", occupied_by, "livestock_status")
 					if occupied_by
 					else None,
 					"last_emptied_on": emptied,
