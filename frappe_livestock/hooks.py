@@ -23,3 +23,9 @@ fixtures = [{"dt": "Custom Field", "filters": [["fieldname", "like", "livestock_
 
 after_install = "frappe_livestock.install.after_install"
 after_migrate = "frappe_livestock.install.after_migrate"
+
+doc_events = {
+	"Warehouse": {
+		"on_update": "frappe_livestock.livestock.housing.ensure_slot_workstation",
+	}
+}
