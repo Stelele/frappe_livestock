@@ -1,6 +1,6 @@
 """Weekly Job Cards: checklist, mortality and auto-close, with no timers (spec §7.3, §7.5).
 
-Each week of a stage is one Work Order operation (`sequence_id` = week) and so one Job Card. A card
+Each week of a stage is one Work Order operation (in week order) and so one Job Card. A card
 carries only its own week's deaths: ERPNext adds per-operation losses up (`get_upstream_process_loss`),
 so the stage's process loss is the sum of the weeks' deaths. ERPNext gives every card the Work Order
 qty as `for_quantity`; closing a card hands its survivors on as the next week's `for_quantity`.
