@@ -34,11 +34,21 @@ def _batch_project(row, template) -> str | None:
 		return row.project
 
 
+def _clear_cancelled_placement(row, template) -> None:
+	"""An amended receipt copies the cancelled batch's project/batch: treat the row as unplaced."""
+	project = _batch_project(row, template)
+	if project and frappe.db.get_value("Project", project, "livestock_status") == "Cancelled":
+		row.project = None
+		row.batch_no = None
+		row.serial_and_batch_bundle = None
+
+
 def prepare_receipt(doc, method=None):
 	"""validate: checks only. A draft save must not create anything or claim a slot."""
 	if doc.is_return:
 		return
 	for row, template in _stocking_rows(doc):
+		_clear_cancelled_placement(row, template)
 		if not row.project:
 			tpl = frappe.get_cached_doc("Livestock Template", template)
 			housing.pick_free_slot(tpl.stages[0].house_role, doc.company)
@@ -52,8 +62,10 @@ def place_batch(doc, method=None):
 	if doc.is_return:
 		return
 	for row, template in _stocking_rows(doc):
+		_clear_cancelled_placement(row, template)
 		if not row.project:
 			_place(doc, row, template)
+			doc.flags.livestock_placed = row.project
 
 
 def _place(doc, row, template) -> None:
@@ -86,10 +98,11 @@ def _place(doc, row, template) -> None:
 def on_receipt_submit(doc, method=None):
 	if doc.is_return:
 		return
+	# only a batch placed by this very submit starts; copied or hand-set projects are left alone
+	placed = doc.flags.livestock_placed
 	for row, template in _stocking_rows(doc):
-		project = _batch_project(row, template)
-		if project and not frappe.db.get_value("Project", project, "livestock_production_plan"):
-			_start(doc, row, template, project)
+		if placed and row.project == placed:
+			_start(doc, row, template, placed)
 
 
 def _stage_start(placement, stage) -> str:
@@ -204,6 +217,8 @@ def _receipt_projects(doc) -> list[str]:
 
 
 def before_receipt_cancel(doc, method=None):
+	if doc.is_return:
+		return
 	for project in _receipt_projects(doc):
 		work_orders = frappe.get_all("Work Order", filters={"project": project}, pluck="name")
 		if work_orders and frappe.db.exists(
@@ -217,6 +232,8 @@ def before_receipt_cancel(doc, method=None):
 
 
 def on_receipt_cancel(doc, method=None):
+	if doc.is_return:
+		return
 	for project in _receipt_projects(doc):
 		for name in frappe.get_all("Work Order", filters={"project": project, "docstatus": 1}, pluck="name"):
 			wo = frappe.get_doc("Work Order", name)
