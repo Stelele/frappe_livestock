@@ -1,5 +1,5 @@
 import frappe
-from erpnext.manufacturing.doctype.work_order.work_order import get_upstream_process_loss
+from erpnext.manufacturing.doctype.work_order.work_order import get_upstream_process_loss, stop_unstop
 from erpnext.tests.utils import ERPNextTestSuite
 from frappe.utils import get_datetime
 
@@ -124,3 +124,20 @@ class TestWeekCards(ERPNextTestSuite):
 		self.assertEqual(frappe.db.get_value("Job Card", self._card(CODE, 1), "docstatus"), 1)
 		for week in (2, 3, 4):
 			self.assertEqual(frappe.db.get_value("Job Card", self._card(CODE, week), "docstatus"), 0)
+
+	def test_one_stuck_card_does_not_block_others(self):
+		receive_chicks(500, "2026-12-01")
+		receive_chicks(300, "2026-12-01")
+		stuck, other = self._card(CODE, 1), self._card(f"{CODE}-2", 1)
+		# a stopped Work Order refuses its job cards' submit; this batch sorts first
+		stop_unstop(frappe.db.get_value("Job Card", stuck, "work_order"), "Stopped")
+		errors = frappe.db.count("Error Log")
+
+		closed = close_elapsed_cards("2026-12-09")
+
+		self.assertEqual(closed, [other])
+		self.assertEqual(frappe.db.get_value("Job Card", other, "docstatus"), 1)
+		self.assertEqual(frappe.db.get_value("Job Card", stuck, "docstatus"), 0)
+		self.assertFalse(frappe.get_doc("Job Card", stuck).time_logs)
+		self.assertEqual(frappe.db.count("Error Log"), errors + 1)
+		self.assertTrue(frappe.db.exists("Error Log", {"method": ["like", f"%{stuck}%"]}))
