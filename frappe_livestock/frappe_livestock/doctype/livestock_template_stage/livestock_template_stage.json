@@ -1,0 +1,74 @@
+{
+ "actions": [],
+ "creation": "2026-12-01 00:00:00",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "stage_item",
+  "from_item",
+  "start_week",
+  "end_week",
+  "house_role",
+  "bom"
+ ],
+ "fields": [
+  {
+   "fieldname": "stage_item",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Stage Item",
+   "options": "Item",
+   "reqd": 1
+  },
+  {
+   "fieldname": "from_item",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "From Item",
+   "options": "Item",
+   "reqd": 1
+  },
+  {
+   "fieldname": "start_week",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Start Week",
+   "reqd": 1
+  },
+  {
+   "fieldname": "end_week",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "End Week",
+   "reqd": 1
+  },
+  {
+   "fieldname": "house_role",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "House Role",
+   "options": "Livestock House Role",
+   "reqd": 1
+  },
+  {
+   "fieldname": "bom",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "BOM",
+   "options": "BOM",
+   "read_only": 1
+  }
+ ],
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-01 00:00:00",
+ "modified_by": "Administrator",
+ "module": "Frappe Livestock",
+ "name": "Livestock Template Stage",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

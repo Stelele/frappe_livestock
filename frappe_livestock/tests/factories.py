@@ -1,0 +1,139 @@
+import erpnext
+import frappe
+
+PREFIX = "T-"
+
+
+def _company():
+	company = erpnext.get_default_company() or frappe.defaults.get_global_default("company")
+	if company:
+		return company
+	# the test bootstrap sets no default company, so fall back to its standard one
+	if frappe.db.exists("Company", "_Test Company"):
+		return "_Test Company"
+	return frappe.db.get_value("Company", {}, "name")
+
+
+def _ensure(doctype, name, **values):
+	if frappe.db.exists(doctype, name):
+		return name
+	doc = frappe.get_doc({"doctype": doctype, **values})
+	doc.insert(ignore_permissions=True)
+	return doc.name
+
+
+def _item_group(name):
+	return _ensure("Item Group", name, item_group_name=name, parent_item_group="All Item Groups")
+
+
+def _item(name, item_group="All Item Groups", has_batch_no=0):
+	return _ensure(
+		"Item",
+		name,
+		item_code=name,
+		item_name=name,
+		item_group=item_group,
+		stock_uom="Nos",
+		is_stock_item=1,
+		has_batch_no=has_batch_no,
+		create_new_batch=1 if has_batch_no else 0,
+	)
+
+
+def _warehouse(name, company, parent=None, is_group=0):
+	existing = frappe.db.get_value("Warehouse", {"warehouse_name": name, "company": company})
+	if existing:
+		return existing
+	doc = frappe.get_doc(
+		{
+			"doctype": "Warehouse",
+			"warehouse_name": name,
+			"company": company,
+			"parent_warehouse": parent,
+			"is_group": is_group,
+		}
+	)
+	doc.insert(ignore_permissions=True)
+	return doc.name
+
+
+def make_broiler_setup() -> dict:
+	"""Idempotently build a broiler template with its items, house roles, warehouses and supplier."""
+	company = _company()
+
+	feed_group = _item_group("T-Feed Group")
+	medicine_group = _item_group("T-Medicine Group")
+	for name in ("T-Day-Old Chick", "T-Broiler Grower", "T-Broiler"):
+		_item(name, has_batch_no=1)
+	feed_item = _item("T-Feed", feed_group)
+	medicine_item = _item("T-Medicine", medicine_group)
+
+	supplier_group = _ensure(
+		"Supplier Group",
+		"T-Supplier Group",
+		supplier_group_name="T-Supplier Group",
+		parent_supplier_group="All Supplier Groups",
+	)
+	supplier = _ensure("Supplier", "T-Supplier", supplier_name="T-Supplier", supplier_group=supplier_group)
+
+	for role in ("T-Brooder", "T-Grow House"):
+		_ensure("Livestock House Role", role, role_name=role)
+
+	brooder_group = _warehouse("T-Brooder House", company, is_group=1)
+	grow_group = _warehouse("T-Grow House", company, is_group=1)
+	brooder_slots = [_warehouse(s, company, brooder_group) for s in ("Side A", "Side B")]
+	# slot names repeat across groups, so create grow slots explicitly under their own parent
+	grow_slots = []
+	for s in ("Side A", "Side B"):
+		existing = frappe.db.get_value("Warehouse", {"warehouse_name": s, "parent_warehouse": grow_group})
+		grow_slots.append(existing or _warehouse(s, company, grow_group))
+	for slot in brooder_slots:
+		frappe.db.set_value("Warehouse", slot, "livestock_house_role", "T-Brooder")
+	for slot in grow_slots:
+		frappe.db.set_value("Warehouse", slot, "livestock_house_role", "T-Grow House")
+
+	selling_warehouse = _warehouse("T-Shop", company)
+
+	template = "T-Broiler"
+	if not frappe.db.exists("Livestock Template", template):
+		frappe.get_doc(
+			{
+				"doctype": "Livestock Template",
+				"template_name": template,
+				"batch_prefix": "T-BRL",
+				"stocking_item": "T-Day-Old Chick",
+				"selling_warehouse": selling_warehouse,
+				"input_item_groups": [{"item_group": feed_group}, {"item_group": medicine_group}],
+				"stages": [
+					{
+						"stage_item": "T-Broiler Grower",
+						"from_item": "T-Day-Old Chick",
+						"start_week": 1,
+						"end_week": 4,
+						"house_role": "T-Brooder",
+					},
+					{
+						"stage_item": "T-Broiler",
+						"from_item": "T-Broiler Grower",
+						"start_week": 5,
+						"end_week": 7,
+						"house_role": "T-Grow House",
+					},
+				],
+				"week_tasks": [
+					{"week": 2, "task": "Vaccinate Gumboro"},
+					{"week": 1, "task": "Check brooder temp"},
+				],
+			}
+		).insert(ignore_permissions=True)
+
+	return {
+		"template": template,
+		"company": company,
+		"supplier": supplier,
+		"brooder_slots": brooder_slots,
+		"grow_slots": grow_slots,
+		"selling_warehouse": selling_warehouse,
+		"feed_item": feed_item,
+		"medicine_item": medicine_item,
+	}
