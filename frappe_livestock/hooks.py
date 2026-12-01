@@ -30,6 +30,7 @@ doc_events = {
 	},
 	"Purchase Receipt": {
 		"validate": "frappe_livestock.livestock.birth.prepare_receipt",
+		"before_submit": "frappe_livestock.livestock.birth.place_batch",
 		"on_submit": "frappe_livestock.livestock.birth.on_receipt_submit",
 		"before_cancel": "frappe_livestock.livestock.birth.before_receipt_cancel",
 		"on_cancel": "frappe_livestock.livestock.birth.on_receipt_cancel",

@@ -154,3 +154,41 @@ class TestBirth(ERPNextTestSuite):
 		with self.assertRaises(frappe.ValidationError):
 			doc.insert(ignore_permissions=True)
 		self.assertFalse(frappe.db.exists("Project", CODE))
+
+	def test_draft_save_creates_nothing(self):
+		doc = frappe.get_doc(
+			{
+				"doctype": "Purchase Receipt",
+				"company": self.setup["company"],
+				"supplier": self.setup["supplier"],
+				"posting_date": "2026-12-01",
+				"set_posting_time": 1,
+				"items": [{"item_code": "T-Day-Old Chick", "qty": 100, "rate": 1}],
+			}
+		).insert(ignore_permissions=True)
+		self.assertFalse(doc.items[0].project)
+		self.assertFalse(doc.items[0].batch_no)
+		self.assertFalse(frappe.db.exists("Project", CODE))
+		self.assertFalse(frappe.db.exists("Batch", f"{CODE}-DOC"))
+		for slot in self.setup["brooder_slots"]:
+			self.assertFalse(frappe.db.get_value("Warehouse", slot, "livestock_occupied_by"))
+
+		# two drafts cannot claim the same slot: each submit claims its own
+		other = frappe.copy_doc(doc).insert(ignore_permissions=True)
+		doc.submit()
+		other.submit()
+		self.assertEqual({doc.items[0].warehouse, other.items[0].warehouse}, {self.a, self.b})
+
+	def test_draft_save_without_free_slot_fails_early(self):
+		for slot in self.setup["brooder_slots"]:
+			frappe.db.set_value("Warehouse", slot, "livestock_occupied_by", "T-Elsewhere")
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			frappe.get_doc(
+				{
+					"doctype": "Purchase Receipt",
+					"company": self.setup["company"],
+					"supplier": self.setup["supplier"],
+					"items": [{"item_code": "T-Day-Old Chick", "qty": 100, "rate": 1}],
+				}
+			).insert(ignore_permissions=True)
+		self.assertIn("T-Brooder", str(ctx.exception))

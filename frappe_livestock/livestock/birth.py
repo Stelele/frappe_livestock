@@ -1,7 +1,7 @@
 """Chick receipt → batch is born (spec §7.1).
 
 A stocking-item row on a Purchase Receipt gets a Project, its first Batch and a brooder slot in
-`validate`; on submit the batch's Production Plan and one Work Order per stage are made, and the
+`before_submit` (`validate` only checks); on submit the batch's Production Plan and one Work Order per stage are made, and the
 first stage's Work Order is submitted so its week Job Cards exist.
 """
 
@@ -35,6 +35,20 @@ def _batch_project(row, template) -> str | None:
 
 
 def prepare_receipt(doc, method=None):
+	"""validate: checks only. A draft save must not create anything or claim a slot."""
+	if doc.is_return:
+		return
+	for row, template in _stocking_rows(doc):
+		if not row.project:
+			tpl = frappe.get_cached_doc("Livestock Template", template)
+			housing.pick_free_slot(tpl.stages[0].house_role, doc.company)
+
+
+def place_batch(doc, method=None):
+	"""before_submit: create the batch's Project and -DOC Batch and claim its slot.
+
+	Runs inside the submit transaction, so a later failure rolls all of it back.
+	"""
 	if doc.is_return:
 		return
 	for row, template in _stocking_rows(doc):
@@ -61,6 +75,7 @@ def _place(doc, row, template) -> None:
 			"livestock_slot": slot,
 		}
 	).insert(set_name=code, ignore_permissions=True)
+	housing.occupy(slot, code)
 	row.project = code
 	row.warehouse = slot
 	row.use_serial_batch_fields = 1
@@ -83,11 +98,6 @@ def _stage_start(placement, stage) -> str:
 
 def _start(doc, row, template, project) -> None:
 	slot = row.warehouse
-	occupant = frappe.db.get_value("Warehouse", slot, "livestock_occupied_by")
-	if occupant and occupant != project:
-		frappe.throw(_("Slot {0} is already occupied by {1}").format(slot, occupant))
-	housing.occupy(slot, project)
-
 	tpl = frappe.get_cached_doc("Livestock Template", template)
 	qty = cint(row.stock_qty)
 	placement = getdate(doc.posting_date)
