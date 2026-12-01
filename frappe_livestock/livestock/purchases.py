@@ -79,3 +79,13 @@ def route_input_rows(doc, method=None):
 			row.project = active[0].name
 		if _stocks(doc):
 			row.warehouse = current_location(row.project)
+
+
+def is_input_item_any(item_code: str | None) -> bool:
+	item_group = item_code and frappe.db.get_value("Item", item_code, "item_group")
+	return bool(
+		item_group
+		and frappe.db.exists(
+			"Livestock Input Group", {"parenttype": "Livestock Template", "item_group": item_group}
+		)
+	)

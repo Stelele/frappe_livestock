@@ -79,3 +79,22 @@ class TestPurchases(ERPNextTestSuite):
 		finally:
 			frappe.set_user("Administrator")
 		self.assertEqual(batch_api.active_batches(), purchases.active_batches(self.setup["company"]))
+
+	def _query(self, item_code, txt=""):
+		return batch_api.project_query("Project", txt, "name", 0, 20, {"item_code": item_code})
+
+	def test_project_query_input_item_lists_batches_with_label(self):
+		self._two_batches()
+		frappe.db.set_single_value("Livestock Settings", "company", self.setup["company"])
+		rows = self._query("T-Feed")
+		self.assertEqual({r[0] for r in rows}, {FIRST, SECOND})
+		self.assertTrue(all("wk" in r[1] for r in rows))
+
+	def test_project_query_other_item_lists_ordinary_projects(self):
+		if not frappe.db.exists("Project", "T-Plain Project"):
+			frappe.get_doc(
+				{"doctype": "Project", "project_name": "T-Plain Project", "company": self.setup["company"]}
+			).insert(ignore_permissions=True)
+		plain = frappe.db.get_value("Project", {"project_name": "T-Plain Project"})
+		self.assertIn(plain, [r[0] for r in self._query("T-Broiler", "T-Plain")])
+		self.assertNotIn(plain, [r[0] for r in self._query("T-Feed")])
