@@ -1,0 +1,236 @@
+"""Stage change: prepared automatically, confirmed with one tap (spec §7.4, §7.5).
+
+`confirm` books the stage's Work Order Manufacture entry. Its process loss is what ERPNext adds up
+from the week cards, i.e. exactly the logged deaths; input items (feed, medicine) in the batch's
+slot are consumed into the survivors' valuation. The batch then moves to a new slot (or, after the
+final stage, to the selling warehouse) and the next stage's Work Order starts.
+"""
+
+from datetime import datetime, time
+
+import frappe
+from erpnext.manufacturing.doctype.work_order.work_order import make_stock_entry
+from erpnext.stock.doctype.batch.batch import get_batch_qty
+from frappe import _
+from frappe.utils import add_days, cint, flt, getdate
+
+from frappe_livestock.livestock import housing
+from frappe_livestock.livestock.naming import ensure_batch, stage_batch_id
+from frappe_livestock.livestock.purchases import current_location, is_input_item
+from frappe_livestock.livestock.week_cards import close_card, deaths_in_card
+
+
+def expected_date(placement, stage) -> str:
+	"""The last day of the stage's last week."""
+	return add_days(getdate(placement), cint(stage.end_week) * 7 - 1)
+
+
+def due_batches(today: str) -> list[dict]:
+	due = []
+	for project in frappe.get_all(
+		"Project",
+		filters={"livestock_status": "Growing"},
+		fields=["name", "company", "livestock_template", "livestock_placement_date", "livestock_stage_idx"],
+		order_by="livestock_placement_date, name",
+	):
+		stages = frappe.get_cached_doc("Livestock Template", project.livestock_template).stages
+		idx = cint(project.livestock_stage_idx)
+		if idx >= len(stages):
+			continue
+		stage = stages[idx]
+		expected = expected_date(project.livestock_placement_date, stage)
+		if getdate(today) < getdate(expected):
+			continue
+		next_role = stages[idx + 1].house_role if idx + 1 < len(stages) else None
+		due.append(
+			{
+				"project": project.name,
+				"stage_idx": idx,
+				"from_item": stage.from_item,
+				"to_item": stage.stage_item,
+				"expected_date": expected,
+				"next_role": next_role,
+				"suggested_slot": housing.free_slot(next_role, project.company) if next_role else None,
+			}
+		)
+	return due
+
+
+def confirm(project: str, posting_date: str, slot: str | None = None) -> str:
+	"""Book the move of `project` to its next stage; returns the Manufacture Stock Entry name.
+
+	All of it, or none of it: any failure rolls back to before the call.
+	"""
+	save_point = "livestock_stage_change"
+	frappe.db.savepoint(save_point)
+	try:
+		name = _confirm(project, posting_date, slot)
+	except Exception:
+		frappe.db.rollback(save_point=save_point)
+		raise
+	frappe.db.release_savepoint(save_point)
+	return name
+
+
+def _confirm(project: str, posting_date: str, slot: str | None) -> str:
+	batch = frappe.get_doc("Project", project)
+	if batch.livestock_status != "Growing":
+		frappe.throw(_("Batch {0} is not growing").format(project))
+	tpl = frappe.get_cached_doc("Livestock Template", batch.livestock_template)
+	idx = cint(batch.livestock_stage_idx)
+	stage = tpl.stages[idx]
+	next_stage = tpl.stages[idx + 1] if idx + 1 < len(tpl.stages) else None
+	old_slot = batch.livestock_slot
+	# choose where the birds go first: when nowhere is free, nothing has been touched yet
+	target = _target_slot(next_stage.house_role, batch.company, slot) if next_stage else tpl.selling_warehouse
+
+	wo = frappe.db.get_value(
+		"Work Order",
+		{"project": project, "production_item": stage.stage_item, "docstatus": 1},
+		["name", "qty"],
+		as_dict=True,
+	)
+	if not wo:
+		frappe.throw(_("Batch {0} has no submitted Work Order for {1}").format(project, stage.stage_item))
+
+	_close_open_cards(wo.name, posting_date)
+	entry = _manufacture_entry(batch, tpl, stage, wo, posting_date, target, current_location(project))
+	entry.insert(ignore_permissions=True)
+	_check_loss(entry, wo)
+	entry.submit()
+
+	if next_stage:
+		housing.release(old_slot, on_date=posting_date)
+		housing.occupy(target, project)
+		_start_next_stage(project, next_stage, tpl, target, cint(_fg_row(entry).transfer_qty))
+		frappe.db.set_value("Project", project, {"livestock_stage_idx": idx + 1, "livestock_slot": target})
+	else:
+		# the grow-house slot stays occupied until sell-out empties it
+		frappe.db.set_value(
+			"Project",
+			project,
+			{"livestock_stage_idx": idx + 1, "livestock_slot": None, "livestock_status": "Selling"},
+		)
+	return entry.name
+
+
+def _target_slot(role: str, company: str, slot: str | None) -> str:
+	if not slot:
+		return housing.pick_free_slot(role, company)
+	if slot not in housing.slots_for_role(role, company):
+		frappe.throw(_("{0} is not a slot of house role {1}").format(slot, role))
+	if frappe.db.get_value("Warehouse", slot, "livestock_occupied_by"):
+		frappe.throw(_("Slot {0} is occupied").format(slot))
+	return slot
+
+
+def _close_open_cards(work_order: str, posting_date: str) -> None:
+	end_of_day = datetime.combine(getdate(posting_date), time(23, 59, 59))
+	for name in frappe.get_all(
+		"Job Card",
+		filters={"work_order": work_order, "docstatus": 0},
+		pluck="name",
+		order_by="sequence_id, name",
+	):
+		close_card(name, on=end_of_day)
+
+
+def _manufacture_entry(batch, tpl, stage, wo, posting_date, target, location):
+	entry = frappe.get_doc(make_stock_entry(wo.name, "Manufacture", qty=wo.qty))
+	entry.set_posting_time = 1
+	entry.posting_date = posting_date
+	code, template = batch.name, tpl.name
+	for row in entry.items:
+		if row.is_finished_item:
+			row.t_warehouse = target
+			row.use_serial_batch_fields = 1
+			row.serial_and_batch_bundle = None
+			row.batch_no = ensure_batch(
+				stage_batch_id(code, stage.stage_item, template), stage.stage_item, code
+			)
+		elif row.item_code == stage.from_item:
+			row.use_serial_batch_fields = 1
+			row.serial_and_batch_bundle = None
+			row.batch_no = stage_batch_id(code, stage.from_item, template)
+	for item_code, qty, batch_no in _inputs_in(location, template):
+		uom = frappe.get_cached_value("Item", item_code, "stock_uom")
+		entry.append(
+			"items",
+			{
+				"item_code": item_code,
+				"s_warehouse": location,
+				"qty": qty,
+				"transfer_qty": qty,
+				"uom": uom,
+				"stock_uom": uom,
+				"conversion_factor": 1,
+				"use_serial_batch_fields": 1 if batch_no else 0,
+				"batch_no": batch_no,
+			},
+		)
+	return entry
+
+
+def _inputs_in(location: str, template: str) -> list[tuple]:
+	"""(item, qty, batch) for every input item held in the batch's location (one batch per slot)."""
+	rows = []
+	for stock in frappe.get_all(
+		"Bin",
+		filters={"warehouse": location, "actual_qty": [">", 0]},
+		fields=["item_code", "actual_qty"],
+		order_by="item_code",
+	):
+		if not is_input_item(stock.item_code, template):
+			continue
+		if frappe.get_cached_value("Item", stock.item_code, "has_batch_no"):
+			for row in get_batch_qty(warehouse=location, item_code=stock.item_code):
+				if flt(row.qty) > 0:
+					rows.append((stock.item_code, flt(row.qty), row.batch_no))
+		else:
+			rows.append((stock.item_code, flt(stock.actual_qty), None))
+	return rows
+
+
+def _fg_row(entry):
+	return next(row for row in entry.items if row.is_finished_item)
+
+
+def _check_loss(entry, wo) -> None:
+	"""Loss is logged mortality and nothing else (owner decision 6)."""
+	deaths = sum(
+		deaths_in_card(frappe.get_doc("Job Card", name))
+		for name in frappe.get_all("Job Card", filters={"work_order": wo.name, "docstatus": 1}, pluck="name")
+	)
+	fg_qty = flt(_fg_row(entry).transfer_qty)
+	if flt(entry.process_loss_qty) != deaths or fg_qty != flt(wo.qty) - deaths:
+		frappe.throw(
+			_("Stage loss {0} and output {1} do not match the {2} logged deaths of {3} birds").format(
+				entry.process_loss_qty, fg_qty, deaths, wo.qty
+			)
+		)
+
+
+def _start_next_stage(project, next_stage, tpl, slot, alive) -> None:
+	name = frappe.db.get_value(
+		"Work Order", {"project": project, "production_item": next_stage.stage_item, "docstatus": 0}
+	)
+	if not name:
+		frappe.throw(_("Batch {0} has no draft Work Order for {1}").format(project, next_stage.stage_item))
+	wo = frappe.get_doc("Work Order", name)
+	is_last = next_stage.idx == len(tpl.stages)
+	wo.update(
+		{
+			"qty": alive,
+			# ERPNext clears wip_warehouse on skip-transfer WOs, so the source slot is the location
+			"source_warehouse": slot,
+			# the next move's slot is chosen at its own confirm: provisional target, as at birth
+			"fg_warehouse": tpl.selling_warehouse if is_last else slot,
+		}
+	)
+	for row in wo.required_items:
+		row.source_warehouse = slot
+	for op in wo.operations:
+		op.workstation = slot
+	wo.flags.ignore_permissions = True
+	wo.save()
+	wo.submit()

@@ -2,9 +2,10 @@ import erpnext
 import frappe
 from frappe import _
 
-from frappe_livestock.livestock import purchases
+from frappe_livestock.livestock import purchases, stage_change
 
 ROLES = {"Purchase User", "Purchase Manager", "Stock User", "Manufacturing User", "System Manager"}
+STAGE_CHANGE_ROLES = {"Manufacturing User", "Stock Manager", "System Manager"}
 
 
 @frappe.whitelist()
@@ -42,3 +43,11 @@ def project_query(doctype, txt, searchfield, start, page_len, filters):
 		page_length=int(page_len),
 		as_list=True,
 	)
+
+
+@frappe.whitelist(methods=["POST"])
+def confirm_stage_change(project: str, posting_date: str, slot: str | None = None) -> str:
+	"""The owner's one-tap confirm of a batch's physical move to its next stage."""
+	if not STAGE_CHANGE_ROLES.intersection(frappe.get_roles()):
+		frappe.throw(_("Not permitted"), frappe.PermissionError)
+	return stage_change.confirm(project, posting_date, slot or None)

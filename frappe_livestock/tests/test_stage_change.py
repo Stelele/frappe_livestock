@@ -1,0 +1,176 @@
+import frappe
+from erpnext.tests.utils import ERPNextTestSuite
+from frappe.tests.classes.context_managers import freeze_time
+from frappe.utils import flt
+
+from frappe_livestock.api import batch as batch_api
+from frappe_livestock.livestock import stage_change
+from frappe_livestock.livestock.week_cards import close_card
+from frappe_livestock.tests.factories import make_broiler_setup, receive_chicks
+
+CODE = "T-BRL-2026-12-01"
+
+
+class TestStageChange(ERPNextTestSuite):
+	def setUp(self):
+		self.setup = make_broiler_setup()
+		for slot in self.setup["brooder_slots"] + self.setup["grow_slots"]:
+			frappe.db.set_value(
+				"Warehouse", slot, {"livestock_occupied_by": None, "livestock_last_emptied_on": "2026-11-01"}
+			)
+		frappe.db.set_value(
+			"Project", {"livestock_status": ["in", ["Growing", "Selling"]]}, "livestock_status", "Completed"
+		)
+		self.brooder = self.setup["brooder_slots"][0]
+
+	def _card(self, project, week):
+		return frappe.db.get_value("Job Card", {"project": project, "livestock_week": week}, "name")
+
+	def _log_deaths(self, week, qty, on):
+		card = frappe.get_doc("Job Card", self._card(CODE, week))
+		card.append("livestock_mortality", {"date": on, "qty": qty, "reason": "test"})
+		card.save(ignore_permissions=True)
+
+	def _batch_with_deaths(self):
+		receive_chicks(500, "2026-12-01")
+		self._log_deaths(1, 3, "2026-12-03")
+		# ERPNext only accepts a later week's card once the earlier weeks are done (as the scheduler does)
+		close_card(self._card(CODE, 1))
+		close_card(self._card(CODE, 2))
+		self._log_deaths(3, 2, "2026-12-16")
+
+	def _wo(self, stage_item):
+		return frappe.db.get_value("Work Order", {"project": CODE, "production_item": stage_item}, "name")
+
+	def _confirm(self, on, slot=None):
+		with freeze_time(f"{on} 12:00:00"):
+			return stage_change.confirm(CODE, on, slot)
+
+	def _fg(self, entry):
+		(row,) = [r for r in entry.items if r.is_finished_item]
+		return row
+
+	def test_not_due_before_last_week(self):
+		self._batch_with_deaths()
+		self.assertEqual(stage_change.due_batches("2026-12-20"), [])
+		(due,) = stage_change.due_batches("2026-12-28")
+		self.assertEqual(due["project"], CODE)
+		self.assertEqual(due["stage_idx"], 0)
+		self.assertEqual((due["from_item"], due["to_item"]), ("T-Day-Old Chick", "T-Broiler Grower"))
+		self.assertEqual(str(due["expected_date"]), "2026-12-28")
+		self.assertEqual(due["next_role"], "T-Grow House")
+		self.assertIn(due["suggested_slot"], self.setup["grow_slots"])
+
+	def test_confirm_converts_with_loss_equal_to_deaths(self):
+		self._batch_with_deaths()
+		name = self._confirm("2026-12-29")
+
+		entry = frappe.get_doc("Stock Entry", name)
+		self.assertEqual((entry.docstatus, entry.purpose), (1, "Manufacture"))
+		self.assertEqual(entry.process_loss_qty, 5)
+		fg = self._fg(entry)
+		self.assertEqual((fg.item_code, fg.qty, fg.batch_no), ("T-Broiler Grower", 495, f"{CODE}-S1"))
+		self.assertIn(fg.t_warehouse, self.setup["grow_slots"])
+		consumed = [r for r in entry.items if r.item_code == "T-Day-Old Chick"]
+		self.assertEqual([(r.qty, r.batch_no) for r in consumed], [(500, f"{CODE}-DOC")])
+
+		self.assertEqual(
+			frappe.db.get_value(
+				"Warehouse", self.brooder, ["livestock_occupied_by", "livestock_last_emptied_on"]
+			),
+			(None, frappe.utils.getdate("2026-12-29")),
+		)
+		self.assertEqual(frappe.db.get_value("Warehouse", fg.t_warehouse, "livestock_occupied_by"), CODE)
+		project = frappe.get_doc("Project", CODE)
+		self.assertEqual((project.livestock_stage_idx, project.livestock_slot), (1, fg.t_warehouse))
+
+		next_wo = frappe.get_doc("Work Order", self._wo("T-Broiler"))
+		self.assertEqual(next_wo.docstatus, 1)
+		self.assertEqual(next_wo.qty, 495)
+		self.assertEqual(next_wo.source_warehouse, fg.t_warehouse)
+		self.assertEqual({r.source_warehouse for r in next_wo.required_items}, {fg.t_warehouse})
+		self.assertEqual([op.operation for op in next_wo.operations], [f"T-Broiler W0{w}" for w in (5, 6, 7)])
+		self.assertEqual({op.workstation for op in next_wo.operations}, {fg.t_warehouse})
+		self.assertEqual(frappe.db.get_value("Job Card", self._card(CODE, 5), "for_quantity"), 495)
+
+	def test_confirm_with_zero_deaths_has_zero_loss(self):
+		receive_chicks(500, "2026-12-01")
+		entry = frappe.get_doc("Stock Entry", self._confirm("2026-12-29"))
+		self.assertEqual(entry.process_loss_qty, 0)
+		self.assertEqual(self._fg(entry).qty, 500)
+
+	def test_feed_consumed_into_valuation(self):
+		receive_chicks(500, "2026-12-01", rate=1.0)
+		with freeze_time("2026-12-10 12:00:00"):
+			receipt = frappe.get_doc(
+				{
+					"doctype": "Purchase Receipt",
+					"company": self.setup["company"],
+					"supplier": self.setup["supplier"],
+					"posting_date": "2026-12-10",
+					"set_posting_time": 1,
+					"items": [{"item_code": "T-Feed", "qty": 10, "rate": 20, "project": CODE}],
+				}
+			)
+			receipt.insert(ignore_permissions=True)
+			receipt.submit()
+		self.assertEqual(receipt.items[0].warehouse, self.brooder)
+
+		entry = frappe.get_doc("Stock Entry", self._confirm("2026-12-29"))
+		feed = [r for r in entry.items if r.item_code == "T-Feed"]
+		self.assertEqual([(r.qty, r.s_warehouse) for r in feed], [(10, self.brooder)])
+		fg = self._fg(entry)
+		value = frappe.db.get_value(
+			"Stock Ledger Entry",
+			{"voucher_no": entry.name, "item_code": "T-Broiler Grower", "is_cancelled": 0},
+			"stock_value_difference",
+		)
+		self.assertAlmostEqual(flt(value), 500 + 200, places=2)
+		self.assertAlmostEqual(flt(fg.amount), 700, places=2)
+		self.assertEqual(
+			flt(frappe.db.get_value("Bin", {"item_code": "T-Feed", "warehouse": self.brooder}, "actual_qty")),
+			0,
+		)
+
+	def test_final_confirm_sets_selling(self):
+		self._batch_with_deaths()
+		self._confirm("2026-12-29")
+		grow_slot = frappe.db.get_value("Project", CODE, "livestock_slot")
+		name = self._confirm("2027-01-19")
+
+		project = frappe.get_doc("Project", CODE)
+		self.assertEqual(project.livestock_status, "Selling")
+		self.assertFalse(project.livestock_slot)
+		self.assertEqual(project.livestock_stage_idx, 2)
+		fg = self._fg(frappe.get_doc("Stock Entry", name))
+		self.assertEqual(
+			(fg.item_code, fg.qty, fg.batch_no, fg.t_warehouse),
+			("T-Broiler", 495, f"{CODE}-S2", self.setup["selling_warehouse"]),
+		)
+		self.assertEqual(frappe.db.get_value("Warehouse", grow_slot, "livestock_occupied_by"), CODE)
+		self.assertEqual(stage_change.due_batches("2027-02-01"), [])
+
+	def test_confirm_without_free_slot_rolls_back(self):
+		receive_chicks(500, "2026-12-01")
+		for slot in self.setup["grow_slots"]:
+			frappe.db.set_value("Warehouse", slot, "livestock_occupied_by", "T-Someone Else")
+		(due,) = stage_change.due_batches("2026-12-28")
+		self.assertIsNone(due["suggested_slot"])
+
+		with self.assertRaises(frappe.ValidationError):
+			self._confirm("2026-12-29")
+		wo = self._wo("T-Broiler Grower")
+		self.assertFalse(frappe.db.exists("Stock Entry", {"work_order": wo, "purpose": "Manufacture"}))
+		self.assertEqual(frappe.db.get_value("Job Card", self._card(CODE, 1), "docstatus"), 0)
+		self.assertEqual(frappe.db.get_value("Project", CODE, "livestock_stage_idx"), 0)
+
+	def test_api_needs_manufacturing_or_stock_role(self):
+		receive_chicks(500, "2026-12-01")
+		frappe.set_user("Guest")
+		try:
+			self.assertRaises(frappe.PermissionError, batch_api.confirm_stage_change, CODE, "2026-12-29")
+		finally:
+			frappe.set_user("Administrator")
+		with freeze_time("2026-12-29 12:00:00"):
+			name = batch_api.confirm_stage_change(CODE, "2026-12-29")
+		self.assertEqual(frappe.db.get_value("Stock Entry", name, "docstatus"), 1)

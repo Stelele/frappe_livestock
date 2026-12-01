@@ -192,6 +192,8 @@ def _make_work_orders(plan, tpl, qty, placement, slot) -> None:
 				"project": plan.project,
 				"production_plan": plan.name,
 				"skip_transfer": 1,
+				# each stage's WO is its own step: never explode earlier stages' BOMs into it
+				"use_multi_level_bom": 0,
 				"planned_start_date": _stage_start(placement, stage),
 				"source_warehouse": slot if first else None,
 				"wip_warehouse": slot if first else None,
@@ -203,6 +205,9 @@ def _make_work_orders(plan, tpl, qty, placement, slot) -> None:
 		else:
 			wo.production_plan_sub_assembly_item = sub_rows[idx].name
 		wo.set_work_order_operations()
+		# ERPNext wants a Work Order's sequence to start at 1; BOM rows carry the template week
+		for position, op in enumerate(wo.operations, start=1):
+			op.sequence_id = position
 		if first:
 			# each slot is its own Workstation, so concurrent batches never collide on time logs
 			for op in wo.operations:
