@@ -1,0 +1,150 @@
+"""Batch metrics: a pure read over the ERPNext documents that already carry the batch's Project.
+
+Stock purchases are invisible to ERPNext's own project costing (spec §12), so cost is summed here
+from purchase rows tagged with the Project.
+"""
+
+import frappe
+from frappe.utils import cint, date_diff, flt, getdate, today
+
+from frappe_livestock.livestock.purchases import current_location
+
+
+def _final_item(tpl) -> str | None:
+	return tpl.stages[-1].stage_item if tpl.stages else None
+
+
+def _card_deaths(project: str) -> int:
+	row = frappe.db.sql(
+		"""
+		select coalesce(sum(m.qty), 0) from `tabLivestock Mortality Log` m
+		join `tabJob Card` jc on jc.name = m.parent and m.parenttype = 'Job Card'
+		where jc.project = %s and jc.docstatus < 2
+		""",
+		project,
+	)
+	return cint(row[0][0])
+
+
+def _selling_deaths(project: str, final_item: str) -> int:
+	"""Material Issues of the final stage item against the project (the sell-out write-off issues the
+	batch's input items, never the final item, so they are not counted)."""
+	row = frappe.db.sql(
+		"""
+		select coalesce(sum(d.qty), 0) from `tabStock Entry Detail` d
+		join `tabStock Entry` se on se.name = d.parent
+		where se.docstatus = 1 and se.purpose = 'Material Issue' and se.project = %s and d.item_code = %s
+		""",
+		(project, final_item),
+	)
+	return cint(row[0][0])
+
+
+def _sales(project: str, final_item: str) -> tuple[float, float]:
+	"""(birds sold, revenue). Sales Invoice rows plus POS Invoice rows not yet consolidated into one."""
+	sold = revenue = 0.0
+	for doctype, extra in (
+		("Sales Invoice", ""),
+		("POS Invoice", "and p.status != 'Consolidated'"),
+	):
+		rows = frappe.db.sql(
+			f"""
+			select d.item_code, d.stock_qty, d.base_net_amount, p.update_stock
+			from `tab{doctype} Item` d join `tab{doctype}` p on p.name = d.parent
+			where p.docstatus = 1 and d.project = %s {extra}
+			""",
+			project,
+			as_dict=True,
+		)
+		for row in rows:
+			revenue += flt(row.base_net_amount)
+			if row.item_code == final_item and (doctype == "POS Invoice" or cint(row.update_stock)):
+				sold += flt(row.stock_qty)
+	return sold, revenue
+
+
+def _cost(project: str) -> float:
+	"""Submitted Purchase Invoice rows plus the not-yet-invoiced part of Purchase Receipt rows.
+
+	A receipt row is invoiced when a submitted Purchase Invoice row points at it (pr_detail); the
+	billed qty of those rows is deducted pro rata, so a receipt later invoiced is counted once.
+	"""
+	invoiced = frappe.db.sql(
+		"""
+		select coalesce(sum(d.base_net_amount), 0) from `tabPurchase Invoice Item` d
+		join `tabPurchase Invoice` p on p.name = d.parent
+		where p.docstatus = 1 and d.project = %s
+		""",
+		project,
+	)[0][0]
+	uninvoiced = frappe.db.sql(
+		"""
+		select coalesce(sum(
+			r.base_net_amount * greatest(1 - coalesce(b.billed_qty, 0) / nullif(r.qty, 0), 0)
+		), 0)
+		from `tabPurchase Receipt Item` r
+		join `tabPurchase Receipt` p on p.name = r.parent
+		left join (
+			select pi.pr_detail, sum(pi.qty) as billed_qty from `tabPurchase Invoice Item` pi
+			join `tabPurchase Invoice` pinv on pinv.name = pi.parent
+			where pinv.docstatus = 1 and pi.pr_detail is not null and pi.pr_detail != ''
+			group by pi.pr_detail
+		) b on b.pr_detail = r.name
+		where p.docstatus = 1 and r.project = %s
+		""",
+		project,
+	)[0][0]
+	return flt(invoiced) + flt(uninvoiced)
+
+
+def batch_metrics(project: str, as_of: str | None = None) -> dict:
+	"""Headline numbers of one batch. `as_of` (default today) only sets age and week."""
+	batch = frappe.db.get_value(
+		"Project",
+		project,
+		[
+			"name",
+			"livestock_template",
+			"livestock_status",
+			"livestock_placement_date",
+			"livestock_placed_qty",
+			"livestock_stage_idx",
+		],
+		as_dict=True,
+	)
+	if not batch:
+		frappe.throw(frappe._("Batch {0} not found").format(project))
+	tpl = frappe.get_cached_doc("Livestock Template", batch.livestock_template)
+	final_item = _final_item(tpl)
+	placed = cint(batch.livestock_placed_qty)
+
+	age_days = max(date_diff(as_of or today(), getdate(batch.livestock_placement_date)), 0)
+	idx = cint(batch.livestock_stage_idx)
+	if batch.livestock_status == "Growing" and idx < len(tpl.stages):
+		stage_label = tpl.stages[idx].stage_item
+	else:
+		stage_label = "Selling" if batch.livestock_status == "Selling" else batch.livestock_status
+
+	deaths = _card_deaths(project) + (_selling_deaths(project, final_item) if final_item else 0)
+	sold, revenue = _sales(project, final_item) if final_item else (0.0, 0.0)
+	alive = placed - deaths - cint(sold)
+	cost = _cost(project)
+	return {
+		"code": batch.name,
+		"template": batch.livestock_template,
+		"status": batch.livestock_status,
+		"placement_date": batch.livestock_placement_date,
+		"age_days": age_days,
+		"week": age_days // 7 + 1,
+		"stage_label": stage_label,
+		"location": current_location(project),
+		"placed": placed,
+		"deaths": deaths,
+		"alive": alive,
+		"sold": cint(sold),
+		"cost_to_date": cost,
+		"cost_per_bird": round(cost / alive, 2) if alive > 0 else 0,
+		"est_mortality_loss": round(deaths * cost / placed, 2) if placed else 0,
+		"revenue": revenue,
+		"profit": revenue - cost,
+	}
