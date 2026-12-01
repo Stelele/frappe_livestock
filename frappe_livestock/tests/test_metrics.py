@@ -1,4 +1,8 @@
 import frappe
+from erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry import make_closing_entry_from_opening
+from erpnext.accounts.doctype.pos_invoice.test_pos_invoice import create_pos_invoice
+from erpnext.accounts.doctype.pos_opening_entry.test_pos_opening_entry import create_opening_entry
+from erpnext.accounts.doctype.pos_profile.test_pos_profile import make_pos_profile
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
 from erpnext.tests.utils import ERPNextTestSuite
 from frappe.tests.classes.context_managers import freeze_time
@@ -119,3 +123,114 @@ class TestMetrics(ERPNextTestSuite):
 		m = batch_metrics(CODE)
 		self.assertEqual(m["cost_to_date"], 700)
 		self.assertEqual((m["stage_label"], m["deaths"], m["alive"]), ("T-Broiler Grower", 0, 500))
+
+	def _to_selling(self, qty=500, deaths=3):
+		receive_chicks(qty, "2026-12-01", rate=1.0)
+		self._card_deaths(deaths, "2026-12-03")
+		self._confirm("2026-12-29")
+		self._confirm("2027-01-19")
+
+	def _sell(self, qty, rate=5, on="2027-01-22"):
+		with freeze_time(f"{on} 12:00:00"):
+			si = create_sales_invoice(
+				company=self.setup["company"],
+				item_code="T-Broiler",
+				qty=qty,
+				rate=rate,
+				warehouse=self.setup["selling_warehouse"],
+				update_stock=1,
+				posting_date=on,
+				use_serial_batch_fields=1,
+				do_not_save=True,
+			)
+			si.items[0].batch_no = f"{CODE}-S2"
+			si.insert(ignore_permissions=True)
+			si.submit()
+		return si
+
+	def test_sell_out_write_off_is_not_a_death(self):
+		self._to_selling()
+		with freeze_time("2027-01-20 12:00:00"):
+			receipt = frappe.get_doc(
+				{
+					"doctype": "Purchase Receipt",
+					"company": self.setup["company"],
+					"supplier": self.setup["supplier"],
+					"posting_date": "2027-01-20",
+					"set_posting_time": 1,
+					"items": [{"item_code": "T-Feed", "qty": 5, "rate": 20, "project": CODE}],
+				}
+			)
+			receipt.insert(ignore_permissions=True)
+			receipt.submit()
+		with freeze_time("2027-01-22 12:00:00"):
+			selling.log_selling_mortality(CODE, 1, "2027-01-22", "heat")
+		self._sell(496)
+
+		self.assertEqual(frappe.db.get_value("Project", CODE, "livestock_status"), "Completed")
+		# the sell-out wrote the feed off as a Material Issue against the batch
+		issues = frappe.get_all(
+			"Stock Entry",
+			filters={"project": CODE, "purpose": "Material Issue", "docstatus": 1},
+			pluck="name",
+		)
+		self.assertEqual(len(issues), 2)
+
+		m = batch_metrics(CODE, "2027-01-22")
+
+		self.assertEqual(m["deaths"], 4)
+		self.assertEqual(m["sold"], 496)
+		self.assertEqual(m["alive"], 0)
+		self.assertEqual(m["cost_to_date"], 600)
+		self.assertEqual(m["revenue"], 2480)
+
+	def test_cancelled_sale_not_counted(self):
+		self._to_selling()
+		self._sell(100)
+		extra = self._sell(10, rate=7, on="2027-01-23")
+		with freeze_time("2027-01-23 13:00:00"):
+			extra.cancel()
+
+		m = batch_metrics(CODE)
+
+		self.assertEqual((m["sold"], m["revenue"]), (100, 500))
+		self.assertEqual(m["alive"], 500 - 3 - 100)
+
+	def test_consolidated_pos_revenue_counted_once(self):
+		self._to_selling()
+		shop = self.setup["selling_warehouse"]
+		frappe.db.set_single_value("POS Settings", "invoice_type", "POS Invoice")
+		profile = make_pos_profile(company=self.setup["company"], warehouse=shop, name="T-POS")
+		profile.reload()
+		with freeze_time("2027-01-22 09:00:00"):
+			opening = create_opening_entry(profile, frappe.session.user, get_obj=True)
+		with freeze_time("2027-01-22 12:00:00"):
+			pos = create_pos_invoice(
+				company=self.setup["company"],
+				pos_profile=profile.name,
+				item_code="T-Broiler",
+				qty=10,
+				rate=5,
+				warehouse=shop,
+				posting_date="2027-01-22",
+				use_serial_batch_fields=1,
+				batch_no=f"{CODE}-S2",
+				do_not_submit=1,
+			)
+			pos.append("payments", {"mode_of_payment": "Cash", "amount": 50})
+			pos.save()
+			pos.submit()
+		self.assertEqual(pos.items[0].project, CODE)
+
+		before = batch_metrics(CODE)
+		self.assertEqual((before["sold"], before["revenue"]), (10, 50))
+
+		with freeze_time("2027-01-22 13:00:00"):
+			make_closing_entry_from_opening(opening).insert().submit()
+
+		pos.reload()
+		self.assertEqual(pos.status, "Consolidated")
+		merged = frappe.get_doc("Sales Invoice", pos.consolidated_invoice)
+		self.assertEqual([row.project for row in merged.items], [CODE])
+		after = batch_metrics(CODE)
+		self.assertEqual((after["sold"], after["revenue"]), (10, 50))
