@@ -58,3 +58,5 @@ doc_events = {
 		"on_cancel": "frappe_livestock.livestock.birth.on_receipt_cancel",
 	},
 }
+
+scheduler_events = {"daily": ["frappe_livestock.livestock.scheduler.daily"]}
