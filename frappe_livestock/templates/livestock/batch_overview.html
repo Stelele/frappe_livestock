@@ -1,0 +1,98 @@
+<div class="lv-batch">
+	<div class="lv-batch-head">
+		<div class="lv-batch-title">
+			<span class="lv-batch-code">{{ m.code | e }}</span>
+			<span class="indicator-pill {{ status_colour }}">{{ _(m.status) }}</span>
+		</div>
+		<div class="lv-batch-meta">
+			<span>{{ _("Week {0}").format(m.week) }} · {{ _("day {0}").format(m.age_days) }}</span>
+			<span>{{ m.stage_label | e }}</span>
+			{% if location %}<span>{{ location | e }}</span>{% endif %}
+		</div>
+	</div>
+
+	{% if move %}
+	<div class="lv-due">
+		<svg class="icon icon-sm"><use href="#icon-circle-alert"></use></svg>
+		<span>
+			{% if move.next_role %}
+			{{ _("Move to {0} is due since {1}").format(move.next_role | e, move.expected) }}
+			{% else %}
+			{{ _("Move to selling is due since {0}").format(move.expected) }}
+			{% endif %}
+		</span>
+	</div>
+	{% endif %}
+
+	{% if active %}
+	<div class="lv-actions">
+		<button type="button" class="btn btn-primary" data-lv-action="log-mortality">{{ _("Log mortality") }}</button>
+		{% if move and can_move %}
+		<button type="button" class="btn btn-default" data-lv-action="move">
+			{{ _("Move to {0}").format(move.next_role | e) if move.next_role else _("Move to selling") }}
+		</button>
+		{% endif %}
+	</div>
+	{% endif %}
+
+	<div class="lv-stats">
+		<div class="lv-stat">
+			<div class="lv-stat-label">{{ _("Alive") }}</div>
+			<div class="lv-stat-value">{{ frappe.utils.fmt_money(m.alive, 0) }}</div>
+			<div class="lv-stat-sub">{{ _("of {0} placed").format(frappe.utils.fmt_money(m.placed, 0)) }}</div>
+		</div>
+		<div class="lv-stat">
+			<div class="lv-stat-label">{{ _("Deaths") }}</div>
+			<div class="lv-stat-value">{{ m.deaths }}</div>
+			<div class="lv-stat-sub">
+				{% if m.placed %}{{ "%.1f" | format(m.deaths * 100.0 / m.placed) }}%{% endif %}
+				{% if m.sold %} · {{ _("{0} sold").format(m.sold) }}{% endif %}
+			</div>
+		</div>
+		<div class="lv-stat">
+			<div class="lv-stat-label">{{ _("Cost / bird") }}</div>
+			<div class="lv-stat-value">{{ cost_per_bird }}</div>
+			<div class="lv-stat-sub">{{ _("{0} to date").format(cost_to_date) }}</div>
+		</div>
+		<div class="lv-stat">
+			<div class="lv-stat-label">{{ _("Profit") }}</div>
+			<div class="lv-stat-value {{ 'lv-negative' if m.profit < 0 else '' }}">{{ profit }}</div>
+			<div class="lv-stat-sub">{{ _("{0} revenue").format(revenue) }}</div>
+		</div>
+	</div>
+
+	<div class="lv-weeks">
+		{% for w in weeks %}
+		{% if w.card %}<a class="lv-week{{ ' lv-week-current' if w.current else '' }}" href="/app/job-card/{{ w.card | urlencode }}">
+		{% else %}<div class="lv-week lv-week-empty">{% endif %}
+			<div class="lv-week-name">
+				<span class="lv-week-no">{{ _("Week {0}").format(w.week) }}</span>
+				<span class="lv-week-dates">{{ w.dates }}</span>
+			</div>
+			<span class="indicator-pill {{ w.colour }} lv-week-status">{{ _(w.status) }}</span>
+			<div class="lv-week-tasks">
+				{% if w.tasks_total %}
+				<div class="lv-progress" role="progressbar" aria-valuemin="0" aria-valuemax="{{ w.tasks_total }}" aria-valuenow="{{ w.tasks_done }}">
+					<div class="lv-progress-bar" style="width: {{ (w.tasks_done * 100 // w.tasks_total) }}%"></div>
+				</div>
+				<span>{{ _("{0}/{1} tasks").format(w.tasks_done, w.tasks_total) }}</span>
+				{% else %}
+				<span class="text-muted">{{ _("No tasks") }}</span>
+				{% endif %}
+			</div>
+			<div class="lv-week-deaths{{ ' lv-has-deaths' if w.deaths else '' }}">
+				{{ _("{0} deaths").format(w.deaths) if w.deaths != 1 else _("1 death") }}
+			</div>
+			{% if w.photos or w.files %}
+			<div class="lv-week-media">
+				{% for url in w.photos[:4] %}
+				<img class="lv-thumb" src="{{ url | e }}" alt="" loading="lazy">
+				{% endfor %}
+				{% if w.photos | length > 4 %}<span class="lv-thumb lv-thumb-more">+{{ w.photos | length - 4 }}</span>{% endif %}
+				{% if w.files %}<span class="lv-files">{{ _("{0} files").format(w.files) if w.files != 1 else _("1 file") }}</span>{% endif %}
+			</div>
+			{% endif %}
+		{% if w.card %}</a>{% else %}</div>{% endif %}
+		{% endfor %}
+	</div>
+</div>

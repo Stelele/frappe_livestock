@@ -1,0 +1,18 @@
+{
+ "color": "#22c55e",
+ "creation": "2026-12-02 00:00:00.000000",
+ "docstatus": 0,
+ "doctype": "Number Card",
+ "idx": 0,
+ "is_public": 1,
+ "is_standard": 1,
+ "label": "Birds Alive",
+ "method": "frappe_livestock.api.batch.birds_alive_card",
+ "modified": "2026-12-02 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Frappe Livestock",
+ "name": "Birds Alive",
+ "owner": "Administrator",
+ "show_percentage_stats": 0,
+ "type": "Custom"
+}

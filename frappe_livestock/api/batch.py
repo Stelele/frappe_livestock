@@ -1,19 +1,32 @@
 import erpnext
 import frappe
 from frappe import _
+from frappe.utils import cint, fmt_money, formatdate, getdate, today
 
-from frappe_livestock.livestock import purchases, stage_change
+from frappe_livestock.livestock import housing, purchases, selling, stage_change, week_cards
+from frappe_livestock.livestock.metrics import batch_metrics
 
 ROLES = {"Purchase User", "Purchase Manager", "Stock User", "Manufacturing User", "System Manager"}
 STAGE_CHANGE_ROLES = {"Manufacturing User", "Stock Manager", "System Manager"}
+UI_ROLES = {"Manufacturing User", "Stock User", "System Manager"}
+
+STATUS_COLOURS = {"Growing": "blue", "Selling": "green", "Completed": "gray", "Cancelled": "red"}
+WEEK_COLOURS = {"Open": "orange", "Closed": "green", "Upcoming": "gray"}
+
+
+def _require(roles: set[str]) -> None:
+	if not roles.intersection(frappe.get_roles()):
+		frappe.throw(_("Not permitted"), frappe.PermissionError)
+
+
+def _company() -> str:
+	return frappe.db.get_single_value("Livestock Settings", "company") or erpnext.get_default_company()
 
 
 @frappe.whitelist()
 def active_batches() -> list[dict]:
-	if not ROLES.intersection(frappe.get_roles()):
-		frappe.throw(_("Not permitted"), frappe.PermissionError)
-	company = frappe.db.get_single_value("Livestock Settings", "company") or erpnext.get_default_company()
-	return purchases.active_batches(company)
+	_require(ROLES)
+	return purchases.active_batches(_company())
 
 
 @frappe.whitelist()
@@ -51,3 +64,130 @@ def confirm_stage_change(project: str, posting_date: str, slot: str | None = Non
 	if not STAGE_CHANGE_ROLES.intersection(frappe.get_roles()):
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
 	return stage_change.confirm(project, posting_date, slot or None)
+
+
+@frappe.whitelist(methods=["POST"])
+def log_mortality(project: str, qty: int, reason: str | None = None, posting_date: str | None = None) -> dict:
+	"""Record deaths: on the week card while Growing, as a Material Issue while Selling."""
+	_require(UI_ROLES)
+	qty = cint(qty)
+	posting_date = str(getdate(posting_date or today()))
+	if qty <= 0:
+		frappe.throw(_("Deaths must be more than 0"))
+	if getdate(posting_date) > getdate(today()):
+		frappe.throw(_("Deaths cannot be logged for a future date"))
+	status = frappe.db.get_value("Project", project, "livestock_status")
+	if status == "Growing":
+		week_cards.log_death(project, qty, posting_date, reason)
+	elif status == "Selling":
+		selling.log_selling_mortality(project, qty, posting_date, reason)
+	else:
+		frappe.throw(_("Batch {0} is not active").format(project))
+	return batch_metrics(project)
+
+
+def _template_weeks(template: str) -> int:
+	stages = frappe.get_cached_doc("Livestock Template", template).stages
+	return max((cint(stage.end_week) for stage in stages), default=0)
+
+
+def _label(warehouse: str | None) -> str | None:
+	"""A warehouse's own name, without the company suffix."""
+	return warehouse and (frappe.db.get_value("Warehouse", warehouse, "warehouse_name") or warehouse)
+
+
+@frappe.whitelist()
+def batch_overview(project: str) -> dict:
+	"""Batch metrics plus one row per template week, the due move (if any) and their rendered views."""
+	_require(UI_ROLES)
+	on = today()
+	metrics = batch_metrics(project, on)
+	weeks = week_cards.week_summaries(project, on, _template_weeks(metrics["template"]))
+	move = stage_change.move_preview(project, on) if metrics["status"] == "Growing" else None
+	currency = frappe.get_cached_value(
+		"Company", frappe.db.get_value("Project", project, "company"), "default_currency"
+	)
+	can_move = bool(STAGE_CHANGE_ROLES.intersection(frappe.get_roles()))
+
+	def money(value):
+		return fmt_money(value, currency=currency)
+
+	context = {
+		"m": metrics,
+		"active": metrics["status"] in purchases.ACTIVE,
+		"can_move": can_move,
+		"status_colour": STATUS_COLOURS.get(metrics["status"], "gray"),
+		"location": _label(metrics["location"]),
+		"cost_per_bird": money(metrics["cost_per_bird"]),
+		"cost_to_date": money(metrics["cost_to_date"]),
+		"profit": money(metrics["profit"]),
+		"revenue": money(metrics["revenue"]),
+		"move": move and {**move, "expected": formatdate(move["expected_date"])},
+		"weeks": [
+			{
+				**week,
+				"colour": WEEK_COLOURS[week["status"]],
+				"dates": f"{formatdate(week['start'], 'd MMM')} \u2013 {formatdate(week['end'], 'd MMM')}",
+				"photos": [url for url in week["attachments"] if week_cards.is_image(url)],
+				"files": len([url for url in week["attachments"] if not week_cards.is_image(url)]),
+				"current": week["week"] == metrics["week"] and week["status"] == "Open",
+			}
+			for week in weeks
+		],
+	}
+	return {
+		**metrics,
+		"weeks": weeks,
+		"move": move,
+		"can_move": can_move,
+		"html": frappe.render_template("frappe_livestock/templates/livestock/batch_overview.html", context),
+		"move_html": move
+		and frappe.render_template(
+			"frappe_livestock/templates/livestock/stage_move.html",
+			{"move": move, "expected": formatdate(move["expected_date"])},
+		),
+	}
+
+
+@frappe.whitelist()
+def housing_overview() -> dict:
+	"""Every house with its slots: who occupies each, or how long it has rested."""
+	_require(UI_ROLES)
+	houses = {}
+	for row in housing.housing_rows(_company()):
+		house = houses.setdefault(
+			row["house"],
+			{"house": row["house"], "label": _label(row["house"]), "role": row["role"], "slots": []},
+		)
+		house["slots"].append(
+			{
+				**row,
+				"label": _label(row["slot"]),
+				"colour": STATUS_COLOURS.get(row["batch_status"], "gray"),
+				"emptied": row["last_emptied_on"] and formatdate(row["last_emptied_on"]),
+			}
+		)
+	houses = list(houses.values())
+	for house in houses:
+		house["occupied"] = sum(1 for slot in house["slots"] if slot["occupied_by"])
+	return {
+		"houses": houses,
+		"html": frappe.render_template(
+			"frappe_livestock/templates/livestock/housing_overview.html", {"houses": houses}
+		),
+	}
+
+
+@frappe.whitelist()
+def birds_alive_card(filters=None) -> dict:
+	"""Number Card: birds alive across all active batches."""
+	_require(UI_ROLES)
+	alive = sum(batch_metrics(b["project"])["alive"] for b in purchases.active_batches(_company()))
+	return {"value": alive, "fieldtype": "Int"}
+
+
+@frappe.whitelist()
+def stage_changes_due_card(filters=None) -> dict:
+	"""Number Card: batches whose stage move is due and waiting for the owner's confirm."""
+	_require(UI_ROLES)
+	return {"value": len(stage_change.due_batches(today())), "fieldtype": "Int"}

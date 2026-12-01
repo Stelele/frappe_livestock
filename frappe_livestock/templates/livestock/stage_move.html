@@ -1,0 +1,30 @@
+<div class="lv-move">
+	<div class="lv-move-items">
+		<span class="lv-move-item">{{ move.from_item | e }}</span>
+		<svg class="icon icon-sm lv-move-arrow"><use href="#icon-arrow-right"></use></svg>
+		<span class="lv-move-item">{{ move.to_item | e }}</span>
+	</div>
+	<div class="lv-move-facts">
+		<div class="lv-stat">
+			<div class="lv-stat-label">{{ _("Birds moving") }}</div>
+			<div class="lv-stat-value">{{ frappe.utils.fmt_money(move.alive, 0) }}</div>
+		</div>
+		<div class="lv-stat">
+			<div class="lv-stat-label">{{ _("Deaths this stage") }}</div>
+			<div class="lv-stat-value">{{ move.stage_deaths }}</div>
+			<div class="lv-stat-sub">{{ _("booked as the stage's loss") }}</div>
+		</div>
+	</div>
+	<div class="lv-move-inputs">
+		<div class="lv-stat-label">{{ _("Feed and medicine used up") }}</div>
+		{% if move.inputs %}
+		<ul class="lv-list">
+			{% for row in move.inputs %}
+			<li><span>{{ row.item_code | e }}</span><span>{{ frappe.utils.fmt_money(row.qty, 0) }} {{ row.uom | e }}</span></li>
+			{% endfor %}
+		</ul>
+		{% else %}
+		<div class="text-muted">{{ _("None in the house") }}</div>
+		{% endif %}
+	</div>
+</div>

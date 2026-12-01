@@ -24,7 +24,11 @@ fixtures = [{"dt": "Custom Field", "filters": [["fieldname", "like", "livestock_
 after_install = "frappe_livestock.install.after_install"
 after_migrate = "frappe_livestock.install.after_migrate"
 
+app_include_css = "livestock.bundle.css"
+
 doctype_js = {
+	"Project": "public/js/project_livestock.js",
+	"Job Card": "public/js/job_card_livestock.js",
 	"Purchase Order": "public/js/purchase_livestock.js",
 	"Purchase Receipt": "public/js/purchase_livestock.js",
 	"Purchase Invoice": "public/js/purchase_livestock.js",

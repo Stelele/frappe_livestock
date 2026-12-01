@@ -143,10 +143,11 @@
   "fieldname": "livestock_week_tasks",
   "fieldtype": "Table",
   "label": "Livestock Week Tasks",
-  "insert_after": "livestock_week",
+  "insert_after": "job_card_dashboard",
   "name": "Job Card-livestock_week_tasks",
   "module": "Frappe Livestock",
-  "options": "Livestock Week Task Row"
+  "options": "Livestock Week Task Row",
+  "depends_on": "eval:doc.livestock_week"
  },
  {
   "doctype": "Custom Field",
@@ -157,6 +158,7 @@
   "insert_after": "livestock_week_tasks",
   "name": "Job Card-livestock_mortality",
   "module": "Frappe Livestock",
-  "options": "Livestock Mortality Log"
+  "options": "Livestock Mortality Log",
+  "depends_on": "eval:doc.livestock_week"
  }
 ]
