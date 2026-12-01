@@ -24,6 +24,11 @@ fixtures = [{"dt": "Custom Field", "filters": [["fieldname", "like", "livestock_
 after_install = "frappe_livestock.install.after_install"
 after_migrate = "frappe_livestock.install.after_migrate"
 
+doctype_js = {
+	"Purchase Order": "public/js/purchase_livestock.js",
+	"Purchase Receipt": "public/js/purchase_livestock.js",
+	"Purchase Invoice": "public/js/purchase_livestock.js",
+}
 doc_events = {
 	"Warehouse": {
 		"on_update": "frappe_livestock.livestock.housing.ensure_slot_workstation",
@@ -32,8 +37,13 @@ doc_events = {
 		"before_insert": "frappe_livestock.livestock.week_cards.populate_card",
 		"validate": "frappe_livestock.livestock.week_cards.validate_mortality",
 	},
+	"Purchase Order": {"validate": "frappe_livestock.livestock.purchases.route_input_rows"},
+	"Purchase Invoice": {"validate": "frappe_livestock.livestock.purchases.route_input_rows"},
 	"Purchase Receipt": {
-		"validate": "frappe_livestock.livestock.birth.prepare_receipt",
+		"validate": [
+			"frappe_livestock.livestock.birth.prepare_receipt",
+			"frappe_livestock.livestock.purchases.route_input_rows",
+		],
 		"before_submit": "frappe_livestock.livestock.birth.place_batch",
 		"on_submit": "frappe_livestock.livestock.birth.on_receipt_submit",
 		"before_cancel": "frappe_livestock.livestock.birth.before_receipt_cancel",
