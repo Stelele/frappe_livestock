@@ -1,0 +1,126 @@
+import frappe
+from erpnext.manufacturing.doctype.work_order.work_order import get_upstream_process_loss
+from erpnext.tests.utils import ERPNextTestSuite
+from frappe.utils import get_datetime
+
+from frappe_livestock.livestock.week_cards import close_card, close_elapsed_cards, week_bounds
+from frappe_livestock.tests.factories import make_broiler_setup, receive_chicks
+
+CODE = "T-BRL-2026-12-01"
+
+
+class TestWeekCards(ERPNextTestSuite):
+	def setUp(self):
+		self.setup = make_broiler_setup()
+		self.a, self.b = self.setup["brooder_slots"]
+		for slot in self.setup["brooder_slots"] + self.setup["grow_slots"]:
+			frappe.db.set_value(
+				"Warehouse", slot, {"livestock_occupied_by": None, "livestock_last_emptied_on": "2026-11-01"}
+			)
+		# side B rested less, so the first batch goes to side A
+		frappe.db.set_value("Warehouse", self.b, "livestock_last_emptied_on", "2026-11-20")
+
+	def _card(self, project, week):
+		return frappe.db.get_value("Job Card", {"project": project, "livestock_week": week}, "name")
+
+	def _log_deaths(self, card_name, qty, on="2026-12-03"):
+		card = frappe.get_doc("Job Card", card_name)
+		card.append("livestock_mortality", {"date": on, "qty": qty, "reason": "test"})
+		card.save(ignore_permissions=True)
+		return card
+
+	def test_week_bounds(self):
+		receive_chicks(500, "2026-12-01")
+		self.assertEqual(
+			week_bounds(CODE, 2),
+			(get_datetime("2026-12-08 00:00:00"), get_datetime("2026-12-14 23:59:59")),
+		)
+
+	def test_card_gets_week_and_tasks(self):
+		receive_chicks(500, "2026-12-01")
+		card = frappe.get_doc("Job Card", self._card(CODE, 2))
+		self.assertEqual(card.livestock_week, 2)
+		self.assertEqual([(t.task, t.done) for t in card.livestock_week_tasks], [("Vaccinate Gumboro", 0)])
+		self.assertEqual(
+			[t.task for t in frappe.get_doc("Job Card", self._card(CODE, 1)).livestock_week_tasks],
+			["Check brooder temp"],
+		)
+
+	def test_close_card_books_week_deaths(self):
+		receive_chicks(500, "2026-12-01")
+		name = self._card(CODE, 1)
+		self._log_deaths(name, 3)
+		close_card(name)
+
+		card = frappe.get_doc("Job Card", name)
+		self.assertEqual(card.docstatus, 1)
+		self.assertEqual(card.total_completed_qty, 497)
+		self.assertEqual(card.process_loss_qty, 3)
+		self.assertEqual(len(card.time_logs), 1)
+		log = card.time_logs[0]
+		self.assertEqual(get_datetime(log.from_time), get_datetime("2026-12-01 00:00:00"))
+		self.assertEqual(get_datetime(log.to_time), get_datetime("2026-12-07 23:59:59"))
+		# the next week starts with the survivors
+		self.assertEqual(frappe.db.get_value("Job Card", self._card(CODE, 2), "for_quantity"), 497)
+
+		close_card(name)  # idempotent
+		self.assertEqual(len(frappe.get_doc("Job Card", name).time_logs), 1)
+
+	def test_each_week_books_only_its_own_deaths(self):
+		receive_chicks(500, "2026-12-01")
+		self._log_deaths(self._card(CODE, 1), 3)
+		close_card(self._card(CODE, 1))
+		self._log_deaths(self._card(CODE, 2), 2, on="2026-12-09")
+		close_card(self._card(CODE, 2))
+
+		week2 = frappe.get_doc("Job Card", self._card(CODE, 2))
+		self.assertEqual(
+			(week2.for_quantity, week2.total_completed_qty, week2.process_loss_qty), (497, 495, 2)
+		)
+		# ERPNext's stage loss is the sum of the weeks' deaths
+		wo = frappe.get_doc("Work Order", week2.work_order)
+		self.assertEqual(get_upstream_process_loss(wo), 5)
+
+	def test_unticked_tasks_do_not_block_close(self):
+		receive_chicks(500, "2026-12-01")
+		close_card(self._card(CODE, 1))
+		name = self._card(CODE, 2)
+		close_card(name)
+		card = frappe.get_doc("Job Card", name)
+		self.assertEqual(card.docstatus, 1)
+		self.assertEqual([(t.task, t.done) for t in card.livestock_week_tasks], [("Vaccinate Gumboro", 0)])
+
+	def test_mortality_over_alive_rejected(self):
+		receive_chicks(500, "2026-12-01")
+		name = self._card(CODE, 1)
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			self._log_deaths(name, 600)
+		self.assertIn("Mortality (600) exceeds birds alive (500)", str(ctx.exception))
+
+		with self.assertRaises(frappe.ValidationError):
+			self._log_deaths(name, 0)
+		self.assertFalse(frappe.get_doc("Job Card", name).livestock_mortality)
+
+	def test_concurrent_batches_cards_close(self):
+		receive_chicks(500, "2026-12-01")
+		receive_chicks(300, "2026-12-01")
+		first, second = self._card(CODE, 1), self._card(f"{CODE}-2", 1)
+		close_card(first)
+		close_card(second)
+		self.assertEqual(frappe.db.get_value("Job Card", first, ["docstatus", "workstation"]), (1, self.a))
+		self.assertEqual(frappe.db.get_value("Job Card", second, ["docstatus", "workstation"]), (1, self.b))
+
+	def test_close_card_early_caps_to_time(self):
+		receive_chicks(500, "2026-12-01")
+		name = self._card(CODE, 1)
+		close_card(name, on=get_datetime("2026-12-05 10:00:00"))
+		log = frappe.get_doc("Job Card", name).time_logs[0]
+		self.assertEqual(get_datetime(log.to_time), get_datetime("2026-12-05 10:00:00"))
+
+	def test_close_elapsed_cards_only_past_weeks(self):
+		receive_chicks(500, "2026-12-01")
+		closed = close_elapsed_cards("2026-12-09")
+		self.assertEqual(closed, [self._card(CODE, 1)])
+		self.assertEqual(frappe.db.get_value("Job Card", self._card(CODE, 1), "docstatus"), 1)
+		for week in (2, 3, 4):
+			self.assertEqual(frappe.db.get_value("Job Card", self._card(CODE, week), "docstatus"), 0)

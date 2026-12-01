@@ -28,6 +28,10 @@ doc_events = {
 	"Warehouse": {
 		"on_update": "frappe_livestock.livestock.housing.ensure_slot_workstation",
 	},
+	"Job Card": {
+		"before_insert": "frappe_livestock.livestock.week_cards.populate_card",
+		"validate": "frappe_livestock.livestock.week_cards.validate_mortality",
+	},
 	"Purchase Receipt": {
 		"validate": "frappe_livestock.livestock.birth.prepare_receipt",
 		"before_submit": "frappe_livestock.livestock.birth.place_batch",
