@@ -1,4 +1,5 @@
 import frappe
+from erpnext.controllers.sales_and_purchase_return import make_return_doc
 from erpnext.manufacturing.doctype.work_order.work_order import make_stock_entry
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -192,3 +193,45 @@ class TestBirth(ERPNextTestSuite):
 				}
 			).insert(ignore_permissions=True)
 		self.assertIn("T-Brooder", str(ctx.exception))
+
+	def test_cancel_return_keeps_batch(self):
+		pr = receive_chicks(500, "2026-12-01")
+		ret = make_return_doc("Purchase Receipt", pr)
+		ret.posting_date = "2026-12-01"
+		ret.set_posting_time = 1
+		ret.items[0].qty = -10
+		ret.items[0].received_qty = -10
+		ret.insert(ignore_permissions=True)
+		ret.submit()
+		self.assertEqual(ret.items[0].project, CODE)
+
+		ret.cancel()
+		self.assertEqual(frappe.db.get_value("Project", CODE, "livestock_status"), "Growing")
+		self.assertEqual(
+			[(w.production_item, w.docstatus) for w in self._work_orders(CODE)],
+			[("T-Broiler Grower", 1), ("T-Broiler", 0)],
+		)
+		self.assertEqual(frappe.db.get_value("Warehouse", self.a, "livestock_occupied_by"), CODE)
+
+	def test_amend_cancelled_receipt_places_new_batch(self):
+		pr = frappe.get_doc("Purchase Receipt", receive_chicks(500, "2026-12-01"))
+		pr.cancel()
+
+		amended = frappe.copy_doc(pr)
+		amended.amended_from = pr.name
+		amended.docstatus = 0
+		amended.insert(ignore_permissions=True)
+		amended.submit()
+
+		new = f"{CODE}-2"
+		self.assertEqual(amended.items[0].project, new)
+		self.assertEqual(amended.items[0].batch_no, f"{new}-DOC")
+		self.assertEqual(frappe.db.get_value("Project", new, "livestock_status"), "Growing")
+		self.assertEqual(
+			frappe.db.get_value("Warehouse", amended.items[0].warehouse, "livestock_occupied_by"), new
+		)
+		self.assertEqual(
+			[(w.production_item, w.docstatus) for w in self._work_orders(new)],
+			[("T-Broiler Grower", 1), ("T-Broiler", 0)],
+		)
+		self.assertEqual(frappe.db.get_value("Project", CODE, "livestock_status"), "Cancelled")
