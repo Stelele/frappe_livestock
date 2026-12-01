@@ -1,0 +1,230 @@
+"""Chick receipt → batch is born (spec §7.1).
+
+A stocking-item row on a Purchase Receipt gets a Project, its first Batch and a brooder slot in
+`validate`; on submit the batch's Production Plan and one Work Order per stage are made, and the
+first stage's Work Order is submitted so its week Job Cards exist.
+"""
+
+import frappe
+from frappe import _
+from frappe.utils import add_days, cint, getdate
+
+from frappe_livestock.livestock import housing
+from frappe_livestock.livestock.naming import batch_code, ensure_batch, stage_batch_id
+
+
+def template_for_stocking_item(item_code: str) -> str | None:
+	return frappe.db.get_value("Livestock Template", {"stocking_item": item_code}, "name")
+
+
+def _stocking_rows(doc) -> list:
+	rows = []
+	for row in doc.items:
+		template = template_for_stocking_item(row.item_code)
+		if template:
+			rows.append((row, template))
+	if len(rows) > 1:
+		frappe.throw(_("A receipt can place only one batch: keep one stocking item row per receipt"))
+	return rows
+
+
+def _batch_project(row, template) -> str | None:
+	"""The row's project when it is a batch of `template` (not some unrelated project)."""
+	if row.project and frappe.db.get_value("Project", row.project, "livestock_template") == template:
+		return row.project
+
+
+def prepare_receipt(doc, method=None):
+	if doc.is_return:
+		return
+	for row, template in _stocking_rows(doc):
+		if not row.project:
+			_place(doc, row, template)
+
+
+def _place(doc, row, template) -> None:
+	tpl = frappe.get_cached_doc("Livestock Template", template)
+	# pick the slot first: when none is free, nothing has been created yet
+	slot = housing.pick_free_slot(tpl.stages[0].house_role, doc.company)
+	code = batch_code(tpl.batch_prefix, doc.posting_date)
+	frappe.get_doc(
+		{
+			"doctype": "Project",
+			"project_name": code,
+			"company": doc.company,
+			"expected_start_date": doc.posting_date,
+			"livestock_template": template,
+			"livestock_placement_date": doc.posting_date,
+			"livestock_placed_qty": cint(row.stock_qty or row.qty),
+			"livestock_status": "Growing",
+			"livestock_stage_idx": 0,
+			"livestock_slot": slot,
+		}
+	).insert(set_name=code, ignore_permissions=True)
+	row.project = code
+	row.warehouse = slot
+	row.use_serial_batch_fields = 1
+	row.batch_no = ensure_batch(stage_batch_id(code, row.item_code, template), row.item_code, code)
+	doc.reset_default_field_value("set_warehouse", "items", "warehouse")
+
+
+def on_receipt_submit(doc, method=None):
+	if doc.is_return:
+		return
+	for row, template in _stocking_rows(doc):
+		project = _batch_project(row, template)
+		if project and not frappe.db.get_value("Project", project, "livestock_production_plan"):
+			_start(doc, row, template, project)
+
+
+def _stage_start(placement, stage) -> str:
+	return add_days(placement, (stage.start_week - 1) * 7)
+
+
+def _start(doc, row, template, project) -> None:
+	slot = row.warehouse
+	occupant = frappe.db.get_value("Warehouse", slot, "livestock_occupied_by")
+	if occupant and occupant != project:
+		frappe.throw(_("Slot {0} is already occupied by {1}").format(slot, occupant))
+	housing.occupy(slot, project)
+
+	tpl = frappe.get_cached_doc("Livestock Template", template)
+	qty = cint(row.stock_qty)
+	placement = getdate(doc.posting_date)
+	plan = _make_plan(doc.company, project, tpl, qty, placement)
+	_make_work_orders(plan, tpl, qty, placement, slot)
+	frappe.db.set_value(
+		"Project",
+		project,
+		{"livestock_production_plan": plan.name, "livestock_placed_qty": qty, "livestock_slot": slot},
+	)
+
+
+def _make_plan(company, project, tpl, qty, placement):
+	"""The batch's plan record: the final stage as the assembly, earlier stages as sub-assemblies."""
+	stages = tpl.stages
+	final = stages[-1]
+	plan = frappe.get_doc(
+		{
+			"doctype": "Production Plan",
+			"company": company,
+			"project": project,
+			"posting_date": placement,
+			"po_items": [
+				{
+					"temporary_name": "final",
+					"item_code": final.stage_item,
+					"bom_no": final.bom,
+					"planned_qty": qty,
+					"planned_start_date": _stage_start(placement, final),
+					"stock_uom": _stock_uom(final.stage_item),
+					"warehouse": tpl.selling_warehouse,
+				}
+			],
+			"sub_assembly_items": [
+				{
+					"production_plan_item": "final",
+					"production_item": stage.stage_item,
+					"parent_item_code": stages[idx + 1].stage_item,
+					"bom_no": stage.bom,
+					"bom_level": len(stages) - 2 - idx,
+					"qty": qty,
+					"stock_uom": _stock_uom(stage.stage_item),
+					"uom": _stock_uom(stage.stage_item),
+					"schedule_date": _stage_start(placement, stage),
+					"type_of_manufacturing": "In House",
+				}
+				for idx, stage in enumerate(stages[:-1])
+			],
+		}
+	)
+	plan.insert(ignore_permissions=True)
+	plan.submit()
+	return plan
+
+
+def _stock_uom(item_code) -> str:
+	return frappe.get_cached_value("Item", item_code, "stock_uom")
+
+
+def _make_work_orders(plan, tpl, qty, placement, slot) -> None:
+	"""One Work Order per stage, each tied to its plan row; the first stage starts now.
+
+	Later stages' house slots are chosen at stage change (Task 7), so their source warehouse
+	is left for then. The first stage's output target is provisional (its own slot): the stage
+	change entry sets the real target.
+	"""
+	stages = tpl.stages
+	sub_rows = list(plan.sub_assembly_items)
+	for idx, stage in enumerate(stages):
+		first, last = idx == 0, idx == len(stages) - 1
+		wo = frappe.new_doc("Work Order")
+		wo.update(
+			{
+				"company": plan.company,
+				"production_item": stage.stage_item,
+				"bom_no": stage.bom,
+				"qty": qty,
+				"stock_uom": _stock_uom(stage.stage_item),
+				"project": plan.project,
+				"production_plan": plan.name,
+				"skip_transfer": 1,
+				"planned_start_date": _stage_start(placement, stage),
+				"source_warehouse": slot if first else None,
+				"wip_warehouse": slot if first else None,
+				"fg_warehouse": tpl.selling_warehouse if last else (slot if first else None),
+			}
+		)
+		if last:
+			wo.production_plan_item = plan.po_items[0].name
+		else:
+			wo.production_plan_sub_assembly_item = sub_rows[idx].name
+		wo.set_work_order_operations()
+		if first:
+			# each slot is its own Workstation, so concurrent batches never collide on time logs
+			for op in wo.operations:
+				op.workstation = slot
+		wo.insert(ignore_permissions=True)
+		if first:
+			wo.submit()
+
+
+def _receipt_projects(doc) -> list[str]:
+	return [p for row, template in _stocking_rows(doc) if (p := _batch_project(row, template))]
+
+
+def before_receipt_cancel(doc, method=None):
+	for project in _receipt_projects(doc):
+		work_orders = frappe.get_all("Work Order", filters={"project": project}, pluck="name")
+		if work_orders and frappe.db.exists(
+			"Stock Entry", {"work_order": ["in", work_orders], "docstatus": 1}
+		):
+			frappe.throw(
+				_("Batch {0} already has stage stock entries: cancel those before this receipt").format(
+					project
+				)
+			)
+
+
+def on_receipt_cancel(doc, method=None):
+	for project in _receipt_projects(doc):
+		for name in frappe.get_all("Work Order", filters={"project": project, "docstatus": 1}, pluck="name"):
+			wo = frappe.get_doc("Work Order", name)
+			wo.flags.ignore_permissions = True
+			wo.cancel()
+		plan = frappe.db.get_value("Project", project, "livestock_production_plan")
+		if plan and frappe.db.get_value("Production Plan", plan, "docstatus") == 1:
+			plan_doc = frappe.get_doc("Production Plan", plan)
+			plan_doc.flags.ignore_permissions = True
+			plan_doc.cancel()  # also deletes its draft Work Orders
+		for name in frappe.get_all("Work Order", filters={"project": project, "docstatus": 0}, pluck="name"):
+			frappe.delete_doc("Work Order", name, ignore_permissions=True)
+
+		frappe.db.set_value("Project", project, {"livestock_status": "Cancelled", "status": "Cancelled"})
+		slot = frappe.db.get_value("Project", project, "livestock_slot")
+		occupant, emptied = frappe.db.get_value(
+			"Warehouse", slot, ["livestock_occupied_by", "livestock_last_emptied_on"]
+		) or (None, None)
+		if occupant == project:
+			# the birds never really lived there: keep the slot's previous rest date
+			housing.release(slot, emptied)

@@ -131,3 +131,21 @@ def make_broiler_setup() -> dict:
 		"feed_item": feed_item,
 		"medicine_item": medicine_item,
 	}
+
+
+def receive_chicks(qty: int, posting_date: str, rate: float = 1.0) -> str:
+	"""Submit a Purchase Receipt of the broiler template's stocking item; returns its name."""
+	setup = make_broiler_setup()
+	doc = frappe.get_doc(
+		{
+			"doctype": "Purchase Receipt",
+			"company": setup["company"],
+			"supplier": setup["supplier"],
+			"posting_date": posting_date,
+			"set_posting_time": 1,
+			"items": [{"item_code": "T-Day-Old Chick", "qty": qty, "rate": rate}],
+		}
+	)
+	doc.insert(ignore_permissions=True)
+	doc.submit()
+	return doc.name
