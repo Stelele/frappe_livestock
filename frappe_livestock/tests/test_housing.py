@@ -48,8 +48,16 @@ class TestHousing(ERPNextTestSuite):
 
 	def test_housing_rows(self):
 		housing.occupy(self.a, self.project.name)
+		frappe.db.set_value("Project", self.project.name, "livestock_status", "Growing")
 		rows = {r["slot"]: r for r in housing.housing_rows(self.company)}
 		self.assertEqual(rows[self.a]["occupied_by"], self.project.name)
 		self.assertEqual(rows[self.a]["role"], "T-Brooder")
+		self.assertEqual(rows[self.a]["batch_status"], "Growing")
 		self.assertIsNone(rows[self.b]["occupied_by"])
 		self.assertIsNotNone(rows[self.b]["rested_days"])
+
+	def test_ensure_all_recreates_workstation(self):
+		frappe.delete_doc("Workstation", self.a, force=True)
+		self.assertFalse(frappe.db.exists("Workstation", self.a))
+		housing.ensure_all_slot_workstations(self.company)
+		self.assertTrue(frappe.db.exists("Workstation", self.a))
