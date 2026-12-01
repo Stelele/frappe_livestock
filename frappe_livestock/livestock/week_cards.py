@@ -113,7 +113,10 @@ def _hand_on_survivors(card) -> None:
 
 
 def close_elapsed_cards(today: str) -> list[str]:
-	"""Close every open week card whose week ended before `today`, earliest week first."""
+	"""Close every open week card whose week ended before `today`, earliest week first.
+
+	Returns only the cards actually closed; failures are in the Error Log.
+	"""
 	cutoff = get_datetime(getdate(today))
 	closed = []
 	for row in frappe.get_all(
@@ -122,7 +125,20 @@ def close_elapsed_cards(today: str) -> list[str]:
 		fields=["name", "project", "livestock_week"],
 		order_by="project, sequence_id",
 	):
-		if week_bounds(row.project, row.livestock_week)[1] < cutoff:
-			close_card(row.name)
+		if week_bounds(row.project, row.livestock_week)[1] < cutoff and _try_close(row.name):
 			closed.append(row.name)
 	return closed
+
+
+def _try_close(card_name: str) -> bool:
+	"""Close one card; a card that cannot submit is logged and rolled back so the others still close."""
+	save_point = "livestock_close_card"
+	frappe.db.savepoint(save_point)
+	try:
+		close_card(card_name)
+	except Exception:
+		frappe.db.rollback(save_point=save_point)
+		frappe.log_error(title=f"Livestock: could not close week card {card_name}")
+		return False
+	frappe.db.release_savepoint(save_point)
+	return True
