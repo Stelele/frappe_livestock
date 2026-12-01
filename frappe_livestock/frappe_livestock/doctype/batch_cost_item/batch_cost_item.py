@@ -1,5 +1,0 @@
-from frappe.model.document import Document
-
-
-class BatchCostItem(Document):
-	pass
