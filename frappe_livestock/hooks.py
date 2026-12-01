@@ -37,6 +37,14 @@ doc_events = {
 		"before_insert": "frappe_livestock.livestock.week_cards.populate_card",
 		"validate": "frappe_livestock.livestock.week_cards.validate_mortality",
 	},
+	"POS Invoice": {
+		"validate": "frappe_livestock.livestock.selling.stamp_project",
+		"on_submit": "frappe_livestock.livestock.selling.check_sell_out",
+	},
+	"Sales Invoice": {
+		"validate": "frappe_livestock.livestock.selling.stamp_project",
+		"on_submit": "frappe_livestock.livestock.selling.check_sell_out",
+	},
 	"Purchase Order": {"validate": "frappe_livestock.livestock.purchases.route_input_rows"},
 	"Purchase Invoice": {"validate": "frappe_livestock.livestock.purchases.route_input_rows"},
 	"Purchase Receipt": {

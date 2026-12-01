@@ -1,0 +1,169 @@
+import frappe
+from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
+from erpnext.stock.doctype.batch.batch import get_batch_qty
+from erpnext.tests.utils import ERPNextTestSuite
+from frappe.tests.classes.context_managers import freeze_time
+from frappe.utils import flt
+
+from frappe_livestock.livestock import housing, selling
+from frappe_livestock.tests.factories import make_broiler_setup, run_to_selling
+
+CODE = "T-BRL-2026-12-01"
+SECOND = "T-BRL-2026-12-02"
+SALE_DAY = "2027-01-22"
+
+
+class TestSelling(ERPNextTestSuite):
+	def setUp(self):
+		self.setup = make_broiler_setup()
+		for slot in self.setup["brooder_slots"] + self.setup["grow_slots"]:
+			frappe.db.set_value(
+				"Warehouse", slot, {"livestock_occupied_by": None, "livestock_last_emptied_on": "2026-11-01"}
+			)
+		frappe.db.set_value(
+			"Project", {"livestock_status": ["in", ["Growing", "Selling"]]}, "livestock_status", "Completed"
+		)
+		housing.ensure_all_slot_workstations(self.setup["company"])
+		self.shop = self.setup["selling_warehouse"]
+		run_to_selling(495, "2026-12-01", "2026-12-29", "2027-01-19")
+
+	def _sell(self, rows, on=SALE_DAY, doctype="Sales Invoice"):
+		"""Submit an update-stock invoice of T-Broiler; rows = [(batch, qty)]."""
+		with freeze_time(f"{on} 12:00:00"):
+			si = create_sales_invoice(
+				company=self.setup["company"],
+				item_code="T-Broiler",
+				qty=rows[0][1],
+				warehouse=self.shop,
+				update_stock=1,
+				posting_date=on,
+				use_serial_batch_fields=1,
+				do_not_save=True,
+			)
+			si.items[0].batch_no = rows[0][0]
+			for batch_no, qty in rows[1:]:
+				extra = frappe.copy_doc(si.items[0])
+				extra.update({"qty": qty, "batch_no": batch_no})
+				si.append("items", extra)
+			si.insert(ignore_permissions=True)
+			si.submit()
+		return si
+
+	def _birds(self, project):
+		return flt(get_batch_qty(batch_no=f"{project}-S2", warehouse=self.shop))
+
+	def _buy_feed(self, project, qty, on):
+		with freeze_time(f"{on} 12:00:00"):
+			receipt = frappe.get_doc(
+				{
+					"doctype": "Purchase Receipt",
+					"company": self.setup["company"],
+					"supplier": self.setup["supplier"],
+					"posting_date": on,
+					"set_posting_time": 1,
+					"items": [{"item_code": "T-Feed", "qty": qty, "rate": 20, "project": project}],
+				}
+			)
+			receipt.insert(ignore_permissions=True)
+			receipt.submit()
+		self.assertEqual(receipt.items[0].warehouse, self.shop)
+		return receipt
+
+	def _issues(self, project):
+		return frappe.get_all(
+			"Stock Entry",
+			filters={"project": project, "purpose": "Material Issue", "docstatus": 1},
+			pluck="name",
+		)
+
+	def test_pos_invoice_row_gets_project(self):
+		si = self._sell([(f"{CODE}-S2", 10)])
+
+		self.assertEqual(si.items[0].project, CODE)
+		sle_project = frappe.db.get_value(
+			"Stock Ledger Entry",
+			{"voucher_no": si.name, "item_code": "T-Broiler", "is_cancelled": 0},
+			"project",
+		)
+		self.assertEqual(sle_project, CODE)
+		self.assertEqual(self._birds(CODE), 485)
+		self.assertEqual(frappe.db.get_value("Project", CODE, "livestock_status"), "Selling")
+
+	def test_pos_invoice_stamp_on_unsaved_doc(self):
+		pos = frappe.get_doc(
+			{
+				"doctype": "POS Invoice",
+				"items": [
+					{"item_code": "T-Broiler", "qty": 1, "batch_no": f"{CODE}-S2"},
+					{"item_code": "T-Feed", "qty": 1},
+				],
+			}
+		)
+		selling.stamp_project(pos)
+		self.assertEqual([row.project for row in pos.items], [CODE, None])
+
+	def test_selling_mortality_material_issue(self):
+		with freeze_time(f"{SALE_DAY} 12:00:00"):
+			name = selling.log_selling_mortality(CODE, 2, SALE_DAY, "heat stress")
+			entry = frappe.get_doc("Stock Entry", name)
+			self.assertEqual((entry.docstatus, entry.purpose, entry.project), (1, "Material Issue", CODE))
+			self.assertEqual(entry.remarks, "heat stress")
+			(row,) = entry.items
+			self.assertEqual(
+				(row.item_code, row.qty, row.batch_no, row.s_warehouse, row.project),
+				("T-Broiler", 2, f"{CODE}-S2", self.shop, CODE),
+			)
+			self.assertEqual(self._birds(CODE), 493)
+
+			with self.assertRaises(frappe.ValidationError):
+				selling.log_selling_mortality(CODE, 494, SALE_DAY, None)
+
+	def test_feed_bought_while_selling_written_off_at_sell_out(self):
+		self._buy_feed(CODE, 5, "2027-01-20")
+		grow_slot = frappe.db.get_value("Warehouse", {"livestock_occupied_by": CODE}, "name")
+		self.assertIn(grow_slot, self.setup["grow_slots"])
+		self.assertEqual(selling.selling_input_balance(CODE), [{"item_code": "T-Feed", "qty": 5}])
+
+		si = self._sell([(f"{CODE}-S2", 495)])
+
+		(issue,) = self._issues(CODE)
+		entry = frappe.get_doc("Stock Entry", issue)
+		self.assertEqual(
+			[(r.item_code, r.qty, r.s_warehouse, r.project) for r in entry.items],
+			[("T-Feed", 5, self.shop, CODE)],
+		)
+		self.assertEqual(str(entry.posting_date), SALE_DAY)
+		self.assertEqual(selling.selling_input_balance(CODE), [])
+		project = frappe.get_doc("Project", CODE)
+		self.assertEqual((project.livestock_status, project.status), ("Completed", "Completed"))
+		self.assertEqual(
+			frappe.db.get_value(
+				"Warehouse", grow_slot, ["livestock_occupied_by", "livestock_last_emptied_on"]
+			),
+			(None, frappe.utils.getdate(SALE_DAY)),
+		)
+
+		# idempotent: running the check again books nothing more
+		selling.check_sell_out(si)
+		selling.sell_out(CODE, SALE_DAY)
+		self.assertEqual(self._issues(CODE), [issue])
+
+	def test_two_batches_selling_fifo_attribution(self):
+		run_to_selling(300, "2026-12-02", "2026-12-30", "2027-01-20")
+		self._buy_feed(SECOND, 4, "2027-01-21")
+
+		si = self._sell([(f"{CODE}-S2", 495), (f"{SECOND}-S2", 20)])
+
+		self.assertEqual([row.project for row in si.items], [CODE, SECOND])
+		sle = frappe.get_all(
+			"Stock Ledger Entry",
+			filters={"voucher_no": si.name, "is_cancelled": 0},
+			fields=["project", "actual_qty"],
+			order_by="actual_qty",
+		)
+		self.assertEqual([(r.project, r.actual_qty) for r in sle], [(CODE, -495), (SECOND, -20)])
+		# only the sold-out batch completes; the other's feed stays put
+		self.assertEqual(frappe.db.get_value("Project", CODE, "livestock_status"), "Completed")
+		self.assertEqual(frappe.db.get_value("Project", SECOND, "livestock_status"), "Selling")
+		self.assertEqual(self._issues(SECOND), [])
+		self.assertEqual(selling.selling_input_balance(SECOND), [{"item_code": "T-Feed", "qty": 4}])
