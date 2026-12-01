@@ -1,0 +1,156 @@
+import frappe
+from erpnext.manufacturing.doctype.work_order.work_order import make_stock_entry
+from erpnext.tests.utils import ERPNextTestSuite
+
+from frappe_livestock.tests.factories import make_broiler_setup, receive_chicks
+
+CODE = "T-BRL-2026-12-01"
+
+
+class TestBirth(ERPNextTestSuite):
+	def setUp(self):
+		self.setup = make_broiler_setup()
+		self.a, self.b = self.setup["brooder_slots"]
+		slots = self.setup["brooder_slots"] + self.setup["grow_slots"]
+		for slot in slots:
+			frappe.db.set_value(
+				"Warehouse", slot, {"livestock_occupied_by": None, "livestock_last_emptied_on": "2026-11-01"}
+			)
+		# side B rested less, so the first batch goes to side A
+		frappe.db.set_value("Warehouse", self.b, "livestock_last_emptied_on", "2026-11-20")
+
+	def _work_orders(self, project):
+		return frappe.get_all(
+			"Work Order",
+			filters={"project": project},
+			fields=["name", "production_item", "qty", "docstatus", "production_plan"],
+			order_by="planned_start_date",
+		)
+
+	def test_receipt_creates_project_and_batch(self):
+		pr = frappe.get_doc("Purchase Receipt", receive_chicks(500, "2026-12-01"))
+		project = frappe.get_doc("Project", CODE)
+		self.assertEqual(project.livestock_placed_qty, 500)
+		self.assertEqual(project.livestock_status, "Growing")
+		self.assertEqual(project.livestock_stage_idx, 0)
+		self.assertEqual(project.livestock_template, self.setup["template"])
+		self.assertEqual(str(project.livestock_placement_date), "2026-12-01")
+		self.assertEqual(project.livestock_slot, self.a)
+		self.assertEqual(frappe.db.get_value("Batch", f"{CODE}-DOC", "livestock_project"), CODE)
+
+		row = pr.items[0]
+		self.assertEqual(row.project, CODE)
+		self.assertEqual(row.batch_no, f"{CODE}-DOC")
+		self.assertEqual(row.warehouse, self.a)
+		self.assertEqual(frappe.db.get_value("Warehouse", self.a, "livestock_occupied_by"), CODE)
+		self.assertEqual(
+			frappe.db.get_value(
+				"Stock Ledger Entry",
+				{"voucher_no": pr.name, "is_cancelled": 0},
+				["warehouse", "actual_qty", "project"],
+			),
+			(self.a, 500, CODE),
+		)
+
+	def test_receipt_creates_stage_work_orders(self):
+		receive_chicks(500, "2026-12-01")
+		plan = frappe.db.get_value("Project", CODE, "livestock_production_plan")
+		self.assertTrue(plan)
+		self.assertEqual(frappe.db.get_value("Production Plan", plan, "project"), CODE)
+
+		work_orders = self._work_orders(CODE)
+		self.assertEqual(len(work_orders), 2)
+		first, second = work_orders
+		self.assertEqual(first.production_item, "T-Broiler Grower")
+		self.assertEqual(first.qty, 500)
+		self.assertEqual(first.docstatus, 1)
+		self.assertEqual(second.production_item, "T-Broiler")
+		self.assertEqual(second.docstatus, 0)
+		self.assertEqual({first.production_plan, second.production_plan}, {plan})
+
+		wo = frappe.get_doc("Work Order", first.name)
+		self.assertEqual(wo.source_warehouse, self.a)
+		self.assertEqual(wo.skip_transfer, 1)
+		self.assertEqual(str(wo.planned_start_date)[:10], "2026-12-01")
+		self.assertEqual({op.workstation for op in wo.operations}, {self.a})
+		self.assertEqual(frappe.db.count("Job Card", {"work_order": first.name}), 4)
+		self.assertEqual(
+			set(frappe.get_all("Job Card", filters={"work_order": first.name}, pluck="workstation")), {self.a}
+		)
+		# only the -DOC batch exists: later stage batches are made at stage change
+		self.assertEqual(
+			frappe.get_all("Batch", filters={"livestock_project": CODE}, pluck="name"), [f"{CODE}-DOC"]
+		)
+		self.assertFalse(
+			frappe.db.exists("Batch", {"item": "T-Broiler Grower", "reference_name": first.name})
+		)
+
+		later = frappe.get_doc("Work Order", second.name)
+		self.assertEqual(str(later.planned_start_date)[:10], "2026-12-29")
+		self.assertEqual(later.fg_warehouse, self.setup["selling_warehouse"])
+
+	def test_same_day_batches_get_suffix(self):
+		receive_chicks(500, "2026-12-01")
+		pr = frappe.get_doc("Purchase Receipt", receive_chicks(300, "2026-12-01"))
+		self.assertEqual(pr.items[0].project, f"{CODE}-2")
+		self.assertEqual(pr.items[0].warehouse, self.b)
+		self.assertEqual(frappe.db.get_value("Warehouse", self.b, "livestock_occupied_by"), f"{CODE}-2")
+		self.assertEqual(frappe.db.get_value("Batch", f"{CODE}-2-DOC", "livestock_project"), f"{CODE}-2")
+
+	def test_third_batch_without_slot_fails_cleanly(self):
+		receive_chicks(500, "2026-12-01")
+		receive_chicks(300, "2026-12-01")
+		receipts = frappe.db.count("Purchase Receipt")
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			receive_chicks(200, "2026-12-01")
+		self.assertIn("T-Brooder", str(ctx.exception))
+		# no rollback here: nothing may have been created before the slot check failed
+		self.assertFalse(frappe.db.exists("Project", f"{CODE}-3"))
+		self.assertFalse(frappe.db.exists("Batch", f"{CODE}-3-DOC"))
+		self.assertEqual(frappe.db.count("Purchase Receipt"), receipts)
+
+	def test_cancel_receipt_before_any_stage_entry_cascades(self):
+		pr = frappe.get_doc("Purchase Receipt", receive_chicks(500, "2026-12-01"))
+		plan = frappe.db.get_value("Project", CODE, "livestock_production_plan")
+		pr.cancel()
+
+		project = frappe.get_doc("Project", CODE)
+		self.assertEqual(project.livestock_status, "Cancelled")
+		self.assertEqual(project.status, "Cancelled")
+		self.assertFalse(frappe.db.get_value("Warehouse", self.a, "livestock_occupied_by"))
+		self.assertEqual(frappe.db.get_value("Production Plan", plan, "docstatus"), 2)
+		self.assertFalse(frappe.db.exists("Work Order", {"project": CODE, "docstatus": ["<", 2]}))
+		self.assertFalse(frappe.db.exists("Job Card", {"project": CODE, "docstatus": 0}))
+
+	def test_cancel_receipt_after_stage_entry_blocked(self):
+		pr = frappe.get_doc("Purchase Receipt", receive_chicks(500, "2026-12-01"))
+		wo = self._work_orders(CODE)[0].name
+		entry = frappe.get_doc(make_stock_entry(wo, "Material Transfer for Manufacture", 10))
+		entry.posting_date = "2026-12-01"
+		entry.set_posting_time = 1
+		entry.items[0].batch_no = f"{CODE}-DOC"
+		entry.items[0].use_serial_batch_fields = 1
+		entry.items[0].t_warehouse = self.a
+		entry.insert(ignore_permissions=True)
+		entry.submit()
+
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			pr.cancel()
+		self.assertIn("stage stock entries", str(ctx.exception))
+		self.assertEqual(frappe.db.get_value("Purchase Receipt", pr.name, "docstatus"), 1)
+
+	def test_two_stocking_rows_rejected(self):
+		doc = frappe.get_doc(
+			{
+				"doctype": "Purchase Receipt",
+				"company": self.setup["company"],
+				"supplier": self.setup["supplier"],
+				"items": [
+					{"item_code": "T-Day-Old Chick", "qty": 100, "rate": 1},
+					{"item_code": "T-Day-Old Chick", "qty": 50, "rate": 1},
+				],
+			}
+		)
+		with self.assertRaises(frappe.ValidationError):
+			doc.insert(ignore_permissions=True)
+		self.assertFalse(frappe.db.exists("Project", CODE))

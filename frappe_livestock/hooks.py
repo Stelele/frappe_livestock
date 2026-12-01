@@ -27,5 +27,11 @@ after_migrate = "frappe_livestock.install.after_migrate"
 doc_events = {
 	"Warehouse": {
 		"on_update": "frappe_livestock.livestock.housing.ensure_slot_workstation",
-	}
+	},
+	"Purchase Receipt": {
+		"validate": "frappe_livestock.livestock.birth.prepare_receipt",
+		"on_submit": "frappe_livestock.livestock.birth.on_receipt_submit",
+		"before_cancel": "frappe_livestock.livestock.birth.before_receipt_cancel",
+		"on_cancel": "frappe_livestock.livestock.birth.on_receipt_cancel",
+	},
 }
