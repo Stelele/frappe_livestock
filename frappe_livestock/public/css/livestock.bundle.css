@@ -1,0 +1,382 @@
+/* Frappe Livestock: batch overview, stage-move summary and housing view.
+   Colour and spacing come only from Frappe's CSS variables, so light and dark themes both work. */
+
+.lv-batch,
+.lv-move,
+.lv-housing {
+	color: var(--text-color);
+	font-size: var(--text-base);
+	min-width: 0;
+}
+
+/* header strip */
+.lv-batch-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: var(--margin-xs) var(--margin-md);
+	margin-bottom: var(--margin-md);
+}
+.lv-batch-title {
+	display: flex;
+	align-items: center;
+	gap: var(--margin-sm);
+	min-width: 0;
+}
+.lv-batch-code {
+	font-size: var(--text-lg);
+	font-weight: var(--weight-semibold);
+	color: var(--heading-color);
+	overflow-wrap: anywhere;
+}
+.lv-batch-meta {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--margin-xs) var(--margin-md);
+	color: var(--text-muted);
+	font-size: var(--text-sm);
+}
+
+.lv-due {
+	display: flex;
+	align-items: center;
+	gap: var(--margin-sm);
+	padding: var(--padding-sm) var(--padding-md);
+	margin-bottom: var(--margin-md);
+	border-radius: var(--border-radius-md);
+	background: var(--surface-amber-2);
+	color: var(--ink-amber-8);
+	font-size: var(--text-sm);
+	font-weight: var(--weight-medium);
+}
+.lv-due .icon,
+.lv-move-arrow {
+	margin: 0;
+	flex-shrink: 0;
+	stroke: currentColor;
+}
+
+/* phone actions: the form header folds its buttons into a menu below 768px */
+.lv-actions {
+	display: none;
+}
+
+/* stat row */
+.lv-stats,
+.lv-move-facts {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: var(--margin-sm);
+	margin-bottom: var(--margin-lg);
+}
+.lv-move-facts {
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	margin-bottom: var(--margin-md);
+}
+.lv-stat {
+	min-width: 0;
+	padding: var(--padding-sm) var(--padding-md);
+	border: 1px solid var(--border-color);
+	border-radius: var(--border-radius-md);
+	background: var(--card-bg);
+}
+.lv-stat-label {
+	color: var(--text-muted);
+	font-size: var(--text-xs);
+	font-weight: var(--weight-medium);
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+}
+.lv-stat-value {
+	margin-top: 2px;
+	color: var(--heading-color);
+	font-size: var(--text-2xl);
+	font-weight: var(--weight-semibold);
+	font-variant-numeric: tabular-nums;
+	line-height: 1.25;
+	overflow-wrap: anywhere;
+}
+.lv-stat-sub {
+	min-height: 1.2em;
+	color: var(--text-muted);
+	font-size: var(--text-xs);
+	overflow-wrap: anywhere;
+}
+.lv-negative {
+	color: var(--ink-red-7);
+}
+
+/* week timeline */
+.lv-weeks {
+	display: flex;
+	flex-direction: column;
+	border: 1px solid var(--border-color);
+	border-radius: var(--border-radius-md);
+	overflow: hidden;
+}
+.lv-week {
+	display: grid;
+	grid-template-columns: minmax(7rem, 1fr) 7rem minmax(8rem, 1.5fr) minmax(5rem, 0.6fr);
+	grid-template-areas: "name status tasks deaths" "media media media media";
+	align-items: center;
+	gap: var(--margin-xs) var(--margin-md);
+	padding: var(--padding-sm) var(--padding-md);
+	color: var(--text-color);
+	background: var(--card-bg);
+	border-top: 1px solid var(--border-color);
+}
+.lv-week:first-child {
+	border-top: none;
+}
+a.lv-week:hover,
+a.lv-week:focus-visible {
+	color: var(--text-color);
+	text-decoration: none;
+	background: var(--subtle-fg);
+}
+.lv-week-current {
+	box-shadow: inset 3px 0 0 var(--ink-gray-8);
+}
+.lv-week-empty {
+	color: var(--text-muted);
+}
+.lv-week-name {
+	grid-area: name;
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+.lv-week-no {
+	font-weight: var(--weight-medium);
+}
+.lv-week-dates {
+	color: var(--text-muted);
+	font-size: var(--text-xs);
+}
+.lv-week-status {
+	grid-area: status;
+	justify-self: start;
+}
+.lv-week-tasks {
+	grid-area: tasks;
+	display: flex;
+	align-items: center;
+	gap: var(--margin-sm);
+	font-size: var(--text-sm);
+	min-width: 0;
+}
+.lv-week-tasks > span {
+	white-space: nowrap;
+}
+.lv-progress {
+	flex: 1 1 auto;
+	min-width: 2.5rem;
+	height: 6px;
+	border-radius: var(--border-radius-full);
+	background: var(--surface-gray-3);
+	overflow: hidden;
+}
+.lv-progress-bar {
+	height: 100%;
+	border-radius: inherit;
+	background: var(--ink-gray-8);
+}
+.lv-week-deaths {
+	grid-area: deaths;
+	justify-self: end;
+	color: var(--text-muted);
+	font-size: var(--text-sm);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+.lv-week-deaths.lv-has-deaths {
+	color: var(--ink-red-7);
+	font-weight: var(--weight-medium);
+}
+.lv-week-media {
+	grid-area: media;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--margin-xs);
+}
+.lv-thumb {
+	width: 44px;
+	height: 44px;
+	object-fit: cover;
+	border-radius: var(--border-radius-sm);
+	border: 1px solid var(--border-color);
+}
+.lv-thumb-more {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	background: var(--surface-gray-2);
+	color: var(--text-muted);
+	font-size: var(--text-xs);
+}
+.lv-files {
+	color: var(--text-muted);
+	font-size: var(--text-xs);
+}
+
+/* stage-move summary (inside the confirm dialog) */
+.lv-move-items {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--margin-sm);
+	margin-bottom: var(--margin-md);
+	font-weight: var(--weight-semibold);
+	color: var(--heading-color);
+}
+.lv-move-item {
+	padding: var(--padding-xs) var(--padding-sm);
+	border-radius: var(--border-radius-md);
+	background: var(--surface-gray-2);
+	overflow-wrap: anywhere;
+}
+.lv-move-arrow {
+	stroke: var(--text-muted);
+	flex-shrink: 0;
+}
+.lv-move-inputs {
+	margin-bottom: var(--margin-sm);
+}
+.lv-list {
+	list-style: none;
+	margin: var(--margin-xs) 0 0;
+	padding: 0;
+}
+.lv-list li {
+	display: flex;
+	justify-content: space-between;
+	gap: var(--margin-md);
+	padding: var(--padding-xs) 0;
+	border-bottom: 1px solid var(--border-color);
+	font-size: var(--text-sm);
+}
+.lv-list li:last-child {
+	border-bottom: none;
+}
+.lv-list li > span:last-child {
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+/* capture dialogs: one big, thumb-friendly number */
+.lv-big-input input.form-control {
+	height: 3.25rem;
+	font-size: var(--text-2xl);
+	font-weight: var(--weight-semibold);
+	font-variant-numeric: tabular-nums;
+}
+
+/* housing view */
+.lv-housing-page {
+	padding: var(--padding-lg);
+}
+.lv-housing {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
+	gap: var(--margin-md);
+}
+.lv-house {
+	min-width: 0;
+	border: 1px solid var(--border-color);
+	border-radius: var(--border-radius-lg);
+	background: var(--card-bg);
+	overflow: hidden;
+}
+.lv-house-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--margin-sm);
+	padding: var(--padding-md);
+	border-bottom: 1px solid var(--border-color);
+}
+.lv-house-name {
+	color: var(--heading-color);
+	font-weight: var(--weight-semibold);
+	overflow-wrap: anywhere;
+}
+.lv-house-role,
+.lv-house-count {
+	color: var(--text-muted);
+	font-size: var(--text-sm);
+}
+.lv-house-count {
+	white-space: nowrap;
+}
+.lv-slots {
+	display: flex;
+	flex-direction: column;
+}
+.lv-slot {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	grid-template-areas: "name pill" "batch pill";
+	align-items: center;
+	gap: 0 var(--margin-sm);
+	min-height: 3.5rem;
+	padding: var(--padding-sm) var(--padding-md);
+	border-top: 1px solid var(--border-color);
+	color: var(--text-color);
+}
+.lv-slot:first-child {
+	border-top: none;
+}
+a.lv-slot:hover,
+a.lv-slot:focus-visible {
+	color: var(--text-color);
+	text-decoration: none;
+	background: var(--subtle-fg);
+}
+.lv-slot-name {
+	grid-area: name;
+	font-weight: var(--weight-medium);
+	overflow-wrap: anywhere;
+}
+.lv-slot-batch {
+	grid-area: batch;
+	font-size: var(--text-sm);
+	overflow-wrap: anywhere;
+}
+.lv-slot .indicator-pill {
+	grid-area: pill;
+}
+.lv-empty {
+	padding: var(--padding-lg);
+}
+
+@media (max-width: 767px) {
+	.lv-housing-page {
+		padding: var(--padding-md) var(--padding-sm);
+	}
+	.lv-actions {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+		gap: var(--margin-sm);
+		margin-bottom: var(--margin-md);
+	}
+	.lv-actions .btn {
+		min-height: 2.75rem;
+		white-space: normal;
+	}
+	.lv-stats {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	.lv-stat-value {
+		font-size: var(--text-xl);
+	}
+	.lv-week {
+		grid-template-columns: minmax(0, 1fr) auto;
+		grid-template-areas: "name status" "tasks deaths" "media media";
+	}
+}
+
+.lv-batch-host {
+	padding: var(--padding-md) 0;
+}

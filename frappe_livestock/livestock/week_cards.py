@@ -144,3 +144,78 @@ def _try_close(card_name: str) -> bool:
 		return False
 	frappe.db.release_savepoint(save_point)
 	return True
+
+
+IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic")
+
+
+def _week_card(project: str, week: int):
+	"""The batch's live (draft or submitted) card for `week`, newest first if one was amended."""
+	name = frappe.db.get_value(
+		"Job Card",
+		{"project": project, "livestock_week": week, "docstatus": ["<", 2]},
+		"name",
+		order_by="creation desc",
+	)
+	return frappe.get_doc("Job Card", name) if name else None
+
+
+def log_death(project: str, qty: int, posting_date: str, reason: str | None = None) -> str:
+	"""Append a death row to the open card of the week holding `posting_date`; returns the card.
+
+	Elapsed weeks are closed first: ERPNext refuses to save week N+1's card while week N is open.
+	"""
+	close_elapsed_cards(frappe.utils.today())
+	placement = getdate(frappe.db.get_value("Project", project, "livestock_placement_date"))
+	week = (getdate(posting_date) - placement).days // 7 + 1
+	card = _week_card(project, week) if week > 0 else None
+	if not card:
+		frappe.throw(_("Batch {0} has no week card for {1}").format(project, posting_date))
+	if card.docstatus != 0:
+		frappe.throw(_("Week {0} is already closed").format(week), frappe.ValidationError)
+	card.append("livestock_mortality", {"date": posting_date, "qty": cint(qty), "reason": reason})
+	card.flags.ignore_permissions = True
+	card.save()
+	return card.name
+
+
+def _attachments(card_name: str) -> list[str]:
+	return frappe.get_all(
+		"File",
+		filters={"attached_to_doctype": "Job Card", "attached_to_name": card_name, "is_folder": 0},
+		pluck="file_url",
+		order_by="creation",
+	)
+
+
+def is_image(file_url: str) -> bool:
+	return (file_url or "").lower().endswith(IMAGE_EXTENSIONS)
+
+
+def week_summaries(project: str, today: str, weeks: int) -> list[dict]:
+	"""One row per template week: its card, status, ticked tasks, deaths and attachments."""
+	rows = []
+	for week in range(1, weeks + 1):
+		card = _week_card(project, week)
+		start, end = week_bounds(project, week)
+		if card and card.docstatus == 1:
+			status = "Closed"
+		elif card and start <= get_datetime(getdate(today)):
+			status = "Open"
+		else:
+			status = "Upcoming"
+		tasks = card.get("livestock_week_tasks") if card else []
+		rows.append(
+			{
+				"week": week,
+				"start": start.date(),
+				"end": end.date(),
+				"card": card.name if card else None,
+				"status": status,
+				"tasks_done": sum(1 for t in tasks if t.done),
+				"tasks_total": len(tasks),
+				"deaths": deaths_in_card(card) if card else 0,
+				"attachments": _attachments(card.name) if card else [],
+			}
+		)
+	return rows

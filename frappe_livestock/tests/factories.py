@@ -171,3 +171,166 @@ def run_to_selling(qty: int, placement_date: str, grow_on: str, sell_on: str) ->
 		with freeze_time(f"{on} 12:00:00"):
 			stage_change.confirm(code, on)
 	return code
+
+
+def _demo_png(size: int = 96) -> bytes:
+	"""A small gradient PNG standing in for a week-card photo."""
+	import struct
+	import zlib
+
+	rows = b"".join(
+		b"\x00" + b"".join(bytes((200 - y, 160 + x // 2, 90 + y // 2)) for x in range(size))
+		for y in range(size)
+	)
+
+	def chunk(kind, data):
+		return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+	header = struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0)
+	return (
+		b"\x89PNG\r\n\x1a\n"
+		+ chunk(b"IHDR", header)
+		+ chunk(b"IDAT", zlib.compress(rows))
+		+ chunk(b"IEND", b"")
+	)
+
+
+def demo_batch() -> dict:
+	"""Demo data for the UI review (never called by tests; commits).
+
+	One Selling batch with some sales, and one Growing batch in week 4 with ticked tasks, deaths,
+	a photo, feed in its slot and its move to the grow house due today (2026-12-02).
+	"""
+	from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
+
+	from frappe_livestock.livestock import housing
+	from frappe_livestock.livestock.week_cards import close_card
+
+	setup = make_broiler_setup()
+	frappe.db.set_single_value("Livestock Settings", "company", setup["company"])
+	housing.ensure_all_slot_workstations(setup["company"])
+	selling_code, growing_code = "T-BRL-2026-10-01", "T-BRL-2026-11-05"
+
+	if not frappe.db.exists("Project", selling_code):
+		run_to_selling(300, "2026-10-01", "2026-10-29", "2026-11-19")
+		with freeze_time("2026-11-25 12:00:00"):
+			si = create_sales_invoice(
+				company=setup["company"],
+				item_code="T-Broiler",
+				qty=120,
+				rate=6,
+				warehouse=setup["selling_warehouse"],
+				update_stock=1,
+				posting_date="2026-11-25",
+				do_not_save=True,
+			)
+			si.insert(ignore_permissions=True)
+			si.submit()
+
+	if not frappe.db.exists("Project", growing_code):
+		receive_chicks(500, "2026-11-05", rate=0.8)
+		feed = frappe.get_doc(
+			{
+				"doctype": "Purchase Receipt",
+				"company": setup["company"],
+				"supplier": setup["supplier"],
+				"posting_date": "2026-11-20",
+				"set_posting_time": 1,
+				"items": [
+					{"item_code": setup["feed_item"], "qty": 40, "rate": 22, "project": growing_code},
+					{"item_code": setup["medicine_item"], "qty": 2, "rate": 15, "project": growing_code},
+				],
+			}
+		)
+		feed.insert(ignore_permissions=True)
+		feed.submit()
+		deaths = {
+			1: [(2, "weak on arrival"), (1, None)],
+			2: [(3, "pasty vent")],
+			3: [(1, None)],
+			4: [(2, None)],
+		}
+		for week in range(1, 5):
+			card = frappe.get_doc("Job Card", {"project": growing_code, "livestock_week": week})
+			for row in card.livestock_week_tasks:
+				row.done = 1
+			start = frappe.utils.add_days("2026-11-05", (week - 1) * 7 + 1)
+			for qty, reason in deaths[week]:
+				card.append("livestock_mortality", {"date": start, "qty": qty, "reason": reason})
+			card.save(ignore_permissions=True)
+			if week in (1, 2):
+				frappe.get_doc(
+					{
+						"doctype": "File",
+						"file_name": f"week-{week}.png",
+						"attached_to_doctype": "Job Card",
+						"attached_to_name": card.name,
+						"content": _demo_png(90 + week * 6),
+						"is_private": 0,
+					}
+				).insert(ignore_permissions=True)
+			if week < 4:
+				close_card(card.name)
+
+	frappe.db.commit()  # nosemgrep: demo helper, run by hand via bench execute
+	return {"selling": selling_code, "growing": growing_code}
+
+
+DEMO_BATCHES = ("T-BRL-2026-10-01", "T-BRL-2026-11-05")
+
+
+def clear_demo_batch() -> None:
+	"""Cancel everything `demo_batch` booked, newest first, so the test site is clean again (commits)."""
+	from frappe_livestock.livestock import housing
+
+	def cancel(doctype, names):
+		for name in names:
+			doc = frappe.get_doc(doctype, name)
+			doc.flags.ignore_permissions = True
+			doc.cancel()
+
+	for project in DEMO_BATCHES:
+		if not frappe.db.exists("Project", project):
+			continue
+		for doctype in ("Sales Invoice", "POS Invoice"):
+			cancel(
+				doctype,
+				frappe.get_all(
+					f"{doctype} Item",
+					filters={"project": project, "docstatus": 1},
+					pluck="parent",
+					distinct=True,
+				),
+			)
+		cancel(
+			"Stock Entry",
+			frappe.get_all(
+				"Stock Entry",
+				filters={"project": project, "docstatus": 1},
+				pluck="name",
+				order_by="creation desc",
+			),
+		)
+		cancel(
+			"Job Card",
+			frappe.get_all(
+				"Job Card",
+				filters={"project": project, "docstatus": 1},
+				pluck="name",
+				order_by="creation desc, sequence_id desc",
+			),
+		)
+		for name in frappe.get_all("Job Card", filters={"project": project, "docstatus": 0}, pluck="name"):
+			frappe.delete_doc("Job Card", name, ignore_permissions=True, force=True)
+		receipts = frappe.get_all(
+			"Purchase Receipt Item",
+			filters={"project": project, "docstatus": 1},
+			fields=["parent", "creation"],
+			order_by="creation desc",
+		)
+		cancel("Purchase Receipt", list(dict.fromkeys(row.parent for row in receipts)))
+		for slot in frappe.get_all("Warehouse", filters={"livestock_occupied_by": project}, pluck="name"):
+			housing.release(slot, frappe.utils.today())
+		# its documents stay as cancelled history; the Project goes so demo_batch can run again
+		frappe.delete_doc("Project", project, ignore_permissions=True, force=True)
+	frappe.db.commit()  # nosemgrep: demo helper, run by hand via bench execute

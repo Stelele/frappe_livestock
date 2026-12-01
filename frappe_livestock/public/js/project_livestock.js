@@ -1,0 +1,141 @@
+// Livestock batch overview on the Project form: header, stats, week timeline and the two capture
+// actions, shown on the Overview tab. The HTML is rendered server-side from
+// templates/livestock/*.html (batch_overview API); nothing is built from strings here.
+const LV_API = "frappe_livestock.api.batch";
+
+frappe.ui.form.on("Project", {
+	refresh(frm) {
+		if (frm.is_new() || !frm.doc.livestock_template) return;
+		frm.events.livestock_overview(frm);
+	},
+
+	async livestock_overview(frm) {
+		const overview = await frappe.xcall(`${LV_API}.batch_overview`, { project: frm.doc.name });
+		if (!overview || frm.doc.name !== overview.code) return;
+
+		// the batch view takes the Overview tab's place: a batch has no Tasks for ERPNext's overview
+		const overview_field = frm.fields_dict.overview_dashboard;
+		overview_field.$wrapper.hide();
+		let host = frm.layout.wrapper.find(".lv-batch-host");
+		if (!host.length) {
+			host = $(document.createElement("div"))
+				.addClass("lv-batch-host")
+				.insertBefore(overview_field.$wrapper);
+		}
+		host.html(overview.html);
+		// on a phone the form's own buttons fold into a menu, so the view carries them too
+		host.off("click.lv").on("click.lv", "[data-lv-action]", (event) => {
+			const action = event.currentTarget.dataset.lvAction;
+			if (action === "log-mortality") livestock_log_mortality(frm);
+			if (action === "move") livestock_confirm_move(frm, overview);
+		});
+
+		const active = ["Growing", "Selling"].includes(overview.status);
+		if (active) {
+			frm.add_custom_button(__("Log mortality"), () =>
+				livestock_log_mortality(frm)
+			).addClass("btn-primary");
+		}
+		if (overview.move && overview.can_move) {
+			const label = overview.move.next_role
+				? __("Move to {0}", [overview.move.next_role])
+				: __("Move to selling");
+			frm.add_custom_button(label, () => livestock_confirm_move(frm, overview));
+		}
+	},
+});
+
+function livestock_log_mortality(frm) {
+	const dialog = new frappe.ui.Dialog({
+		title: __("Log mortality"),
+		fields: [
+			{
+				fieldname: "qty",
+				fieldtype: "Int",
+				label: __("Birds died"),
+				reqd: 1,
+				non_negative: 1,
+			},
+			{
+				fieldname: "posting_date",
+				fieldtype: "Date",
+				label: __("Date"),
+				reqd: 1,
+				default: frappe.datetime.get_today(),
+				max_date: frappe.datetime.str_to_obj(frappe.datetime.get_today()),
+			},
+			{ fieldname: "reason", fieldtype: "Small Text", label: __("Reason") },
+		],
+		primary_action_label: __("Log"),
+		async primary_action(values) {
+			dialog.disable_primary_action();
+			try {
+				const metrics = await frappe.xcall(`${LV_API}.log_mortality`, {
+					project: frm.doc.name,
+					qty: values.qty,
+					reason: values.reason,
+					posting_date: values.posting_date,
+				});
+				dialog.hide();
+				frappe.show_alert({
+					message: __("Logged. {0} birds alive.", [metrics.alive]),
+					indicator: "green",
+				});
+				frm.reload_doc();
+			} finally {
+				dialog.enable_primary_action();
+			}
+		},
+	});
+	const qty = dialog.fields_dict.qty;
+	qty.$wrapper.addClass("lv-big-input");
+	qty.$input.attr({ inputmode: "numeric", pattern: "[0-9]*" });
+	dialog.show();
+	dialog.$wrapper.one("shown.bs.modal", () => qty.$input.trigger("focus"));
+}
+
+function livestock_confirm_move(frm, overview) {
+	const move = overview.move;
+	const fields = [
+		{ fieldname: "summary", fieldtype: "HTML", options: overview.move_html },
+		{
+			fieldname: "posting_date",
+			fieldtype: "Date",
+			label: __("Moved on"),
+			reqd: 1,
+			default: frappe.datetime.get_today(),
+		},
+	];
+	if (move.next_role) {
+		fields.push({
+			fieldname: "slot",
+			fieldtype: "Select",
+			label: __("Into {0} slot", [move.next_role]),
+			reqd: 1,
+			options: move.free_slots,
+			default: move.suggested_slot,
+			description: move.free_slots.length ? "" : __("No free slot: empty one first."),
+		});
+	}
+	const dialog = new frappe.ui.Dialog({
+		title: __("Confirm move"),
+		fields,
+		primary_action_label: __("Confirm move"),
+		async primary_action(values) {
+			dialog.disable_primary_action();
+			try {
+				await frappe.xcall(`${LV_API}.confirm_stage_change`, {
+					project: frm.doc.name,
+					posting_date: values.posting_date,
+					slot: values.slot || null,
+				});
+				dialog.hide();
+				frappe.show_alert({ message: __("Batch moved"), indicator: "green" });
+				frm.reload_doc();
+			} finally {
+				dialog.enable_primary_action();
+			}
+		},
+	});
+	dialog.show();
+}

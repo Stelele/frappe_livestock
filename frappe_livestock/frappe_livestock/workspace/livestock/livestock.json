@@ -1,0 +1,228 @@
+{
+ "app": "frappe_livestock",
+ "charts": [
+  {
+   "chart_name": "Deaths per Week",
+   "label": "Deaths per Week"
+  }
+ ],
+ "content": "[{\"id\": \"lvcard0001\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Active Batches\", \"col\": 4}}, {\"id\": \"lvcard0002\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Birds Alive\", \"col\": 4}}, {\"id\": \"lvcard0003\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Stage Changes Due\", \"col\": 4}}, {\"id\": \"lvchart001\", \"type\": \"chart\", \"data\": {\"chart_name\": \"Deaths per Week\", \"col\": 12}}, {\"id\": \"lvhead0001\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Shortcuts</b></span>\", \"col\": 12}}, {\"id\": \"lvshort000\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Batches\", \"col\": 4}}, {\"id\": \"lvshort001\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Receive Chicks\", \"col\": 4}}, {\"id\": \"lvshort002\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Week Cards\", \"col\": 4}}, {\"id\": \"lvshort003\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Housing\", \"col\": 4}}, {\"id\": \"lvshort004\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Sell Birds\", \"col\": 4}}, {\"id\": \"lvshort005\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Livestock Templates\", \"col\": 4}}, {\"id\": \"lvhead0002\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Records</b></span>\", \"col\": 12}}, {\"id\": \"lvlinks001\", \"type\": \"card\", \"data\": {\"card_name\": \"Batches\", \"col\": 4}}, {\"id\": \"lvlinks002\", \"type\": \"card\", \"data\": {\"card_name\": \"Buying and Selling\", \"col\": 4}}, {\"id\": \"lvlinks003\", \"type\": \"card\", \"data\": {\"card_name\": \"Setup\", \"col\": 4}}]",
+ "creation": "2026-12-02 00:00:00.000000",
+ "custom_blocks": [],
+ "docstatus": 0,
+ "doctype": "Workspace",
+ "for_user": "",
+ "hide_custom": 0,
+ "icon": "bird",
+ "idx": 0,
+ "is_hidden": 0,
+ "label": "Livestock",
+ "links": [
+  {
+   "type": "Card Break",
+   "label": "Batches",
+   "link_count": 3,
+   "hidden": 0,
+   "is_query_report": 0,
+   "onboard": 0
+  },
+  {
+   "type": "Link",
+   "label": "Project",
+   "link_to": "Project",
+   "link_type": "DocType",
+   "hidden": 0,
+   "is_query_report": 0,
+   "onboard": 0,
+   "link_count": 0
+  },
+  {
+   "type": "Link",
+   "label": "Job Card",
+   "link_to": "Job Card",
+   "link_type": "DocType",
+   "hidden": 0,
+   "is_query_report": 0,
+   "onboard": 0,
+   "link_count": 0
+  },
+  {
+   "type": "Link",
+   "label": "Stock Entry",
+   "link_to": "Stock Entry",
+   "link_type": "DocType",
+   "hidden": 0,
+   "is_query_report": 0,
+   "onboard": 0,
+   "link_count": 0
+  },
+  {
+   "type": "Card Break",
+   "label": "Buying and Selling",
+   "link_count": 3,
+   "hidden": 0,
+   "is_query_report": 0,
+   "onboard": 0
+  },
+  {
+   "type": "Link",
+   "label": "Purchase Receipt",
+   "link_to": "Purchase Receipt",
+   "link_type": "DocType",
+   "hidden": 0,
+   "is_query_report": 0,
+   "onboard": 0,
+   "link_count": 0
+  },
+  {
+   "type": "Link",
+   "label": "Purchase Invoice",
+   "link_to": "Purchase Invoice",
+   "link_type": "DocType",
+   "hidden": 0,
+   "is_query_report": 0,
+   "onboard": 0,
+   "link_count": 0
+  },
+  {
+   "type": "Link",
+   "label": "Sales Invoice",
+   "link_to": "Sales Invoice",
+   "link_type": "DocType",
+   "hidden": 0,
+   "is_query_report": 0,
+   "onboard": 0,
+   "link_count": 0
+  },
+  {
+   "type": "Card Break",
+   "label": "Setup",
+   "link_count": 4,
+   "hidden": 0,
+   "is_query_report": 0,
+   "onboard": 0
+  },
+  {
+   "type": "Link",
+   "label": "Livestock Template",
+   "link_to": "Livestock Template",
+   "link_type": "DocType",
+   "hidden": 0,
+   "is_query_report": 0,
+   "onboard": 0,
+   "link_count": 0
+  },
+  {
+   "type": "Link",
+   "label": "Livestock House Role",
+   "link_to": "Livestock House Role",
+   "link_type": "DocType",
+   "hidden": 0,
+   "is_query_report": 0,
+   "onboard": 0,
+   "link_count": 0
+  },
+  {
+   "type": "Link",
+   "label": "Warehouse",
+   "link_to": "Warehouse",
+   "link_type": "DocType",
+   "hidden": 0,
+   "is_query_report": 0,
+   "onboard": 0,
+   "link_count": 0
+  },
+  {
+   "type": "Link",
+   "label": "Livestock Settings",
+   "link_to": "Livestock Settings",
+   "link_type": "DocType",
+   "hidden": 0,
+   "is_query_report": 0,
+   "onboard": 0,
+   "link_count": 0
+  }
+ ],
+ "modified": "2026-12-02 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Frappe Livestock",
+ "name": "Livestock",
+ "number_cards": [
+  {
+   "label": "Active Batches",
+   "number_card_name": "Active Batches"
+  },
+  {
+   "label": "Birds Alive",
+   "number_card_name": "Birds Alive"
+  },
+  {
+   "label": "Stage Changes Due",
+   "number_card_name": "Stage Changes Due"
+  }
+ ],
+ "owner": "Administrator",
+ "parent_page": "",
+ "public": 1,
+ "quick_lists": [],
+ "restrict_to_domain": "",
+ "roles": [
+  {
+   "role": "Manufacturing User"
+  },
+  {
+   "role": "Stock User"
+  },
+  {
+   "role": "System Manager"
+  }
+ ],
+ "sequence_id": 30.0,
+ "shortcuts": [
+  {
+   "label": "Batches",
+   "link_to": "Project",
+   "type": "DocType",
+   "doc_view": "List",
+   "color": "Blue",
+   "stats_filter": "[[\"Project\", \"livestock_status\", \"in\", [\"Growing\", \"Selling\"]]]"
+  },
+  {
+   "label": "Receive Chicks",
+   "link_to": "Purchase Receipt",
+   "type": "DocType",
+   "doc_view": "New",
+   "color": "Grey"
+  },
+  {
+   "label": "Week Cards",
+   "link_to": "Job Card",
+   "type": "DocType",
+   "doc_view": "List",
+   "color": "Orange",
+   "stats_filter": "[[\"Job Card\", \"docstatus\", \"=\", \"0\"], [\"Job Card\", \"livestock_week\", \">\", \"0\"]]"
+  },
+  {
+   "label": "Housing",
+   "link_to": "livestock-housing",
+   "type": "Page",
+   "color": "Green"
+  },
+  {
+   "label": "Sell Birds",
+   "link_to": "point-of-sale",
+   "type": "Page",
+   "color": "Grey"
+  },
+  {
+   "label": "Livestock Templates",
+   "link_to": "Livestock Template",
+   "type": "DocType",
+   "doc_view": "List",
+   "color": "Grey"
+  }
+ ],
+ "standard": 1,
+ "title": "Livestock",
+ "type": "Workspace"
+}

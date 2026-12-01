@@ -1,0 +1,38 @@
+<div class="lv-housing">
+	{% for house in houses %}
+	<section class="lv-house">
+		<header class="lv-house-head">
+			<div>
+				<div class="lv-house-name">{{ house.label | e }}</div>
+				<div class="lv-house-role">{{ house.role | e }}</div>
+			</div>
+			<span class="lv-house-count">{{ _("{0} of {1} in use").format(house.occupied, house.slots | length) }}</span>
+		</header>
+		<div class="lv-slots">
+			{% for slot in house.slots %}
+			{% if slot.occupied_by %}
+			<a class="lv-slot lv-slot-busy" href="/app/project/{{ slot.occupied_by | urlencode }}">
+				<div class="lv-slot-name">{{ slot.label | e }}</div>
+				<div class="lv-slot-batch">{{ slot.occupied_by | e }}</div>
+				<span class="indicator-pill {{ slot.colour }}">{{ _(slot.batch_status or "Occupied") }}</span>
+			</a>
+			{% else %}
+			<div class="lv-slot lv-slot-free">
+				<div class="lv-slot-name">{{ slot.label | e }}</div>
+				<div class="lv-slot-batch text-muted">
+					{% if slot.rested_days is not none %}
+					{{ _("Resting {0} days").format(slot.rested_days) if slot.rested_days != 1 else _("Resting 1 day") }}
+					{% else %}
+					{{ _("Never used") }}
+					{% endif %}
+				</div>
+				<span class="indicator-pill gray">{{ _("Free") }}</span>
+			</div>
+			{% endif %}
+			{% endfor %}
+		</div>
+	</section>
+	{% else %}
+	<div class="lv-empty text-muted">{{ _("No houses yet: give a group warehouse a Livestock House Role.") }}</div>
+	{% endfor %}
+</div>

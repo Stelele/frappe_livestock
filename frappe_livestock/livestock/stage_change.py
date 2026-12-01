@@ -234,3 +234,49 @@ def _start_next_stage(project, next_stage, tpl, slot, alive) -> None:
 	wo.flags.ignore_permissions = True
 	wo.save()
 	wo.submit()
+
+
+def move_preview(project: str, today: str) -> dict | None:
+	"""What confirming the batch's due move would book, or None when no move is due.
+
+	`alive` is the stage's birds less its logged deaths; `stage_deaths` is the loss the move books;
+	`inputs` are the feed and medicine in the batch's slot that the move consumes.
+	"""
+	due = next((d for d in due_batches(today) if d["project"] == project), None)
+	if not due:
+		return None
+	batch = frappe.db.get_value("Project", project, ["company", "livestock_template"], as_dict=True)
+	wo = frappe.db.get_value(
+		"Work Order",
+		{"project": project, "production_item": due["to_item"], "docstatus": 1},
+		["name", "qty"],
+		as_dict=True,
+	)
+	stage_deaths = 0
+	if wo:
+		stage_deaths = sum(
+			deaths_in_card(frappe.get_doc("Job Card", name))
+			for name in frappe.get_all(
+				"Job Card", filters={"work_order": wo.name, "docstatus": ["<", 2]}, pluck="name"
+			)
+		)
+	free_slots = []
+	if due["next_role"]:
+		free_slots = [
+			slot
+			for slot in housing.slots_for_role(due["next_role"], batch.company)
+			if not frappe.db.get_value("Warehouse", slot, "livestock_occupied_by")
+		]
+	inputs = {}
+	for item_code, qty, _batch_no in _inputs_in(current_location(project), batch.livestock_template):
+		inputs[item_code] = inputs.get(item_code, 0) + qty
+	return {
+		**due,
+		"alive": cint(wo.qty if wo else 0) - stage_deaths,
+		"stage_deaths": stage_deaths,
+		"free_slots": free_slots,
+		"inputs": [
+			{"item_code": item, "qty": qty, "uom": frappe.get_cached_value("Item", item, "stock_uom")}
+			for item, qty in inputs.items()
+		],
+	}
