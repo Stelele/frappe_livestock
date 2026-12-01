@@ -18,3 +18,8 @@ add_to_apps_screen = [
 		"route": "/app/livestock",
 	}
 ]
+
+fixtures = [{"dt": "Custom Field", "filters": [["fieldname", "like", "livestock_%"]]}]
+
+after_install = "frappe_livestock.install.after_install"
+after_migrate = "frappe_livestock.install.after_migrate"

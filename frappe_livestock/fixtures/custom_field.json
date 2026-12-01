@@ -1,0 +1,162 @@
+[
+ {
+  "doctype": "Custom Field",
+  "dt": "Warehouse",
+  "fieldname": "livestock_house_role",
+  "fieldtype": "Link",
+  "label": "Livestock House Role",
+  "insert_after": "warehouse_name",
+  "name": "Warehouse-livestock_house_role",
+  "module": "Frappe Livestock",
+  "options": "Livestock House Role"
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Warehouse",
+  "fieldname": "livestock_occupied_by",
+  "fieldtype": "Link",
+  "label": "Livestock Occupied By",
+  "insert_after": "livestock_house_role",
+  "name": "Warehouse-livestock_occupied_by",
+  "module": "Frappe Livestock",
+  "options": "Project",
+  "read_only": 1
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Warehouse",
+  "fieldname": "livestock_last_emptied_on",
+  "fieldtype": "Date",
+  "label": "Livestock Last Emptied On",
+  "insert_after": "livestock_occupied_by",
+  "name": "Warehouse-livestock_last_emptied_on",
+  "module": "Frappe Livestock",
+  "read_only": 1
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Project",
+  "fieldname": "livestock_template",
+  "fieldtype": "Link",
+  "label": "Livestock Template",
+  "insert_after": "project_name",
+  "name": "Project-livestock_template",
+  "module": "Frappe Livestock",
+  "read_only": 1,
+  "options": "Livestock Template"
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Project",
+  "fieldname": "livestock_placement_date",
+  "fieldtype": "Date",
+  "label": "Placement Date",
+  "insert_after": "livestock_template",
+  "name": "Project-livestock_placement_date",
+  "module": "Frappe Livestock",
+  "read_only": 1
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Project",
+  "fieldname": "livestock_placed_qty",
+  "fieldtype": "Int",
+  "label": "Placed Qty",
+  "insert_after": "livestock_placement_date",
+  "name": "Project-livestock_placed_qty",
+  "module": "Frappe Livestock",
+  "read_only": 1
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Project",
+  "fieldname": "livestock_status",
+  "fieldtype": "Select",
+  "label": "Livestock Status",
+  "insert_after": "livestock_placed_qty",
+  "name": "Project-livestock_status",
+  "module": "Frappe Livestock",
+  "read_only": 1,
+  "options": "\nGrowing\nSelling\nCompleted\nCancelled"
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Project",
+  "fieldname": "livestock_stage_idx",
+  "fieldtype": "Int",
+  "label": "Livestock Stage Index",
+  "insert_after": "livestock_status",
+  "name": "Project-livestock_stage_idx",
+  "module": "Frappe Livestock",
+  "read_only": 1
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Project",
+  "fieldname": "livestock_slot",
+  "fieldtype": "Link",
+  "label": "Livestock Slot",
+  "insert_after": "livestock_stage_idx",
+  "name": "Project-livestock_slot",
+  "module": "Frappe Livestock",
+  "read_only": 1,
+  "options": "Warehouse"
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Project",
+  "fieldname": "livestock_production_plan",
+  "fieldtype": "Link",
+  "label": "Livestock Production Plan",
+  "insert_after": "livestock_slot",
+  "name": "Project-livestock_production_plan",
+  "module": "Frappe Livestock",
+  "read_only": 1,
+  "options": "Production Plan"
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Batch",
+  "fieldname": "livestock_project",
+  "fieldtype": "Link",
+  "label": "Livestock Project",
+  "insert_after": "batch_id",
+  "name": "Batch-livestock_project",
+  "module": "Frappe Livestock",
+  "options": "Project",
+  "read_only": 1
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Job Card",
+  "fieldname": "livestock_week",
+  "fieldtype": "Int",
+  "label": "Livestock Week",
+  "insert_after": "naming_series",
+  "name": "Job Card-livestock_week",
+  "module": "Frappe Livestock",
+  "read_only": 1
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Job Card",
+  "fieldname": "livestock_week_tasks",
+  "fieldtype": "Table",
+  "label": "Livestock Week Tasks",
+  "insert_after": "livestock_week",
+  "name": "Job Card-livestock_week_tasks",
+  "module": "Frappe Livestock",
+  "options": "Livestock Week Task Row"
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Job Card",
+  "fieldname": "livestock_mortality",
+  "fieldtype": "Table",
+  "label": "Livestock Mortality",
+  "insert_after": "livestock_week_tasks",
+  "name": "Job Card-livestock_mortality",
+  "module": "Frappe Livestock",
+  "options": "Livestock Mortality Log"
+ }
+]
