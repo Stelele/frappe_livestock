@@ -61,3 +61,9 @@ class TestHousing(ERPNextTestSuite):
 		self.assertFalse(frappe.db.exists("Workstation", self.a))
 		housing.ensure_all_slot_workstations(self.company)
 		self.assertTrue(frappe.db.exists("Workstation", self.a))
+		self.assertEqual(frappe.db.get_value("Workstation", self.a, "production_capacity"), 2)
+
+	def test_ensure_all_raises_slot_capacity_to_two(self):
+		frappe.db.set_value("Workstation", self.a, "production_capacity", 1)
+		housing.ensure_all_slot_workstations(self.company)
+		self.assertEqual(frappe.db.get_value("Workstation", self.a, "production_capacity"), 2)

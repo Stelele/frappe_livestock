@@ -54,8 +54,15 @@ def release(slot: str, on_date: str) -> None:
 	)
 
 
+# 2, not 1: on a same-day handover the leaving batch's last log runs to end of day while the
+# arriving batch's first log starts that day
+SLOT_CAPACITY = 2
+
+
 def _ensure_workstation(slot: str) -> None:
 	if frappe.db.exists("Workstation", slot):
+		if frappe.db.get_value("Workstation", slot, "production_capacity") < SLOT_CAPACITY:
+			frappe.db.set_value("Workstation", slot, "production_capacity", SLOT_CAPACITY)
 		return
 	frappe.get_doc(
 		{
@@ -64,7 +71,7 @@ def _ensure_workstation(slot: str) -> None:
 			"workstation_type": ensure_workstation_type(),
 			"warehouse": slot,
 			"hour_rate": 0,
-			"production_capacity": 1,
+			"production_capacity": SLOT_CAPACITY,
 		}
 	).insert(ignore_permissions=True)
 

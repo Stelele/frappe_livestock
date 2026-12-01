@@ -1,10 +1,12 @@
+from unittest.mock import patch
+
 import frappe
 from erpnext.tests.utils import ERPNextTestSuite
 from frappe.tests.classes.context_managers import freeze_time
-from frappe.utils import flt
+from frappe.utils import flt, get_datetime
 
 from frappe_livestock.api import batch as batch_api
-from frappe_livestock.livestock import stage_change
+from frappe_livestock.livestock import housing, stage_change
 from frappe_livestock.livestock.week_cards import close_card
 from frappe_livestock.tests.factories import make_broiler_setup, receive_chicks
 
@@ -22,6 +24,8 @@ class TestStageChange(ERPNextTestSuite):
 			"Project", {"livestock_status": ["in", ["Growing", "Selling"]]}, "livestock_status", "Completed"
 		)
 		self.brooder = self.setup["brooder_slots"][0]
+		# as after_migrate does on a live site: slot workstations take a same-day handover
+		housing.ensure_all_slot_workstations(self.setup["company"])
 
 	def _card(self, project, week):
 		return frappe.db.get_value("Job Card", {"project": project, "livestock_week": week}, "name")
@@ -174,3 +178,74 @@ class TestStageChange(ERPNextTestSuite):
 		with freeze_time("2026-12-29 12:00:00"):
 			name = batch_api.confirm_stage_change(CODE, "2026-12-29")
 		self.assertEqual(frappe.db.get_value("Stock Entry", name, "docstatus"), 1)
+
+	def test_early_confirm_in_week_3(self):
+		receive_chicks(500, "2026-12-01")
+		self._log_deaths(1, 3, "2026-12-03")
+		close_card(self._card(CODE, 1))
+		close_card(self._card(CODE, 2))
+		self._log_deaths(3, 2, "2026-12-16")
+
+		entry = frappe.get_doc("Stock Entry", self._confirm("2026-12-17"))
+
+		self.assertEqual(entry.docstatus, 1)
+		self.assertEqual(entry.process_loss_qty, 5)
+		self.assertEqual(self._fg(entry).qty, 495)
+		wo = self._wo("T-Broiler Grower")
+		# ERPNext also keeps an empty time-log row per card; only the written logs carry times
+		logs = frappe.get_all(
+			"Job Card Time Log",
+			filters={
+				"parent": ["in", frappe.get_all("Job Card", {"work_order": wo}, pluck="name")],
+				"from_time": ["is", "set"],
+			},
+			fields=["from_time", "to_time"],
+			order_by="from_time",
+		)
+		self.assertEqual(len(logs), 4)
+		move = get_datetime("2026-12-17 23:59:59")
+		self.assertTrue(all(get_datetime(log.to_time) <= move for log in logs))
+		# week 4 had not begun: a zero-length log at the move instant
+		self.assertEqual((get_datetime(logs[-1].from_time), get_datetime(logs[-1].to_time)), (move, move))
+
+	def test_released_slot_reusable_same_day(self):
+		receive_chicks(500, "2026-12-01")
+		# moved mid-week 4: the old batch's last log runs to the end of the handover day
+		self._confirm("2026-12-24")
+		self.assertFalse(frappe.db.get_value("Warehouse", self.brooder, "livestock_occupied_by"))
+		# make side B unattractive so the new batch lands in the just-released side A
+		frappe.db.set_value("Warehouse", self.setup["brooder_slots"][1], "livestock_occupied_by", "T-Other")
+
+		with freeze_time("2026-12-24 12:00:00"):
+			receive_chicks(300, "2026-12-24")
+			new = "T-BRL-2026-12-24"
+			self.assertEqual(frappe.db.get_value("Project", new, "livestock_slot"), self.brooder)
+			card = self._card(new, 1)
+			close_card(card)
+		self.assertEqual(frappe.db.get_value("Job Card", card, "docstatus"), 1)
+
+	def test_failure_after_cards_closed_rolls_back(self):
+		self._batch_with_deaths()
+		open_cards = frappe.get_all(
+			"Job Card", {"work_order": self._wo("T-Broiler Grower"), "docstatus": 0}, pluck="name"
+		)
+		self.assertTrue(open_cards)
+		occupants = {
+			slot: frappe.db.get_value("Warehouse", slot, "livestock_occupied_by")
+			for slot in self.setup["brooder_slots"] + self.setup["grow_slots"]
+		}
+
+		with patch.object(stage_change, "_start_next_stage", side_effect=frappe.ValidationError("boom")):
+			with self.assertRaises(frappe.ValidationError):
+				self._confirm("2026-12-29")
+
+		self.assertEqual({frappe.db.get_value("Job Card", c, "docstatus") for c in open_cards}, {0})
+		self.assertFalse(
+			frappe.db.exists(
+				"Stock Entry", {"work_order": self._wo("T-Broiler Grower"), "purpose": "Manufacture"}
+			)
+		)
+		self.assertFalse(frappe.db.exists("Batch", f"{CODE}-S1"))
+		for slot, occupant in occupants.items():
+			self.assertEqual(frappe.db.get_value("Warehouse", slot, "livestock_occupied_by"), occupant)
+		self.assertEqual(frappe.db.get_value("Project", CODE, "livestock_stage_idx"), 0)

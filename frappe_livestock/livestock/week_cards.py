@@ -80,7 +80,9 @@ def close_card(card_name: str, on: datetime | None = None) -> None:
 		return
 	start, end = week_bounds(card.project, card.livestock_week)
 	if on:
-		end = max(start, min(end, get_datetime(on)))
+		# a batch moved before this week began gets a zero-length log at the move: none outlives it
+		end = min(end, get_datetime(on))
+		start = min(start, end)
 	card.for_quantity = _birds_in(card)
 	deaths = deaths_in_card(card)
 	card.append(
