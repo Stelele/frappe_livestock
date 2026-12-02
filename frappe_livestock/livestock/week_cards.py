@@ -134,16 +134,21 @@ def _hand_on_survivors(card) -> None:
 		frappe.db.set_value("Job Card", row.name, "for_quantity", card.total_completed_qty)
 
 
-def close_elapsed_cards(today: str) -> list[str]:
+def close_elapsed_cards(today: str, project: str | None = None) -> list[str]:
 	"""Close every open week card whose week ended before `today`, earliest week first.
+
+	Only `project`'s cards when given.
 
 	Returns only the cards actually closed; failures are in the Error Log.
 	"""
 	cutoff = get_datetime(getdate(today))
 	closed = []
+	filters = {"docstatus": 0, "livestock_week": [">", 0]}
+	if project:
+		filters["project"] = project
 	for row in frappe.get_all(
 		"Job Card",
-		filters={"docstatus": 0, "livestock_week": [">", 0]},
+		filters=filters,
 		fields=["name", "project", "livestock_week", "work_order", "sequence_id"],
 		order_by="project, sequence_id",
 	):
@@ -244,7 +249,7 @@ def log_death(project: str, qty: int, posting_date: str, reason: str | None = No
 
 	Elapsed weeks are closed first: ERPNext refuses to save week N+1's card while week N is open.
 	"""
-	close_elapsed_cards(frappe.utils.today())
+	close_elapsed_cards(frappe.utils.today(), project)
 	placement = getdate(frappe.db.get_value("Project", project, "livestock_placement_date"))
 	week = (getdate(posting_date) - placement).days // 7 + 1
 	card = _week_card(project, week) if week > 0 else None

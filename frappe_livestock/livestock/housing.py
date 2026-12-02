@@ -24,12 +24,15 @@ def slots_for_role(role: str, company: str) -> list[str]:
 	)
 
 
-def free_slot(role: str, company: str) -> str | None:
-	"""The free slot of `role` that has rested longest, or None when all are occupied."""
+def free_slot(role: str, company: str, lock: bool = False) -> str | None:
+	"""The free slot of `role` that has rested longest, or None when all are occupied.
+
+	`lock` row-locks each candidate slot, so concurrent placements serialize on the slots.
+	"""
 	free = []
 	for slot in slots_for_role(role, company):
 		occupied_by, emptied = frappe.db.get_value(
-			"Warehouse", slot, ["livestock_occupied_by", "livestock_last_emptied_on"]
+			"Warehouse", slot, ["livestock_occupied_by", "livestock_last_emptied_on"], for_update=lock
 		)
 		if not occupied_by:
 			# never-used slots (no date) sort first
@@ -37,8 +40,8 @@ def free_slot(role: str, company: str) -> str | None:
 	return min(free)[1] if free else None
 
 
-def pick_free_slot(role: str, company: str) -> str:
-	slot = free_slot(role, company)
+def pick_free_slot(role: str, company: str, lock: bool = False) -> str:
+	slot = free_slot(role, company, lock)
 	if not slot:
 		frappe.throw(f"No free slot in house role {role}", frappe.ValidationError)
 	return slot

@@ -16,6 +16,11 @@
 				<div class="lv-slot-batch">{{ slot.occupied_by | e }}</div>
 				<span class="indicator-pill {{ slot.colour }}">{{ _(slot.batch_status or "Occupied") }}</span>
 			</a>
+			{% elif slot.occupied %}
+			<div class="lv-slot lv-slot-busy">
+				<div class="lv-slot-name">{{ slot.label | e }}</div>
+				<span class="indicator-pill gray">{{ _("Occupied") }}</span>
+			</div>
 			{% else %}
 			<div class="lv-slot lv-slot-free">
 				<div class="lv-slot-name">{{ slot.label | e }}</div>

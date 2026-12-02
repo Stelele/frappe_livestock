@@ -80,6 +80,10 @@ def _confirm(project: str, posting_date: str, slot: str | None) -> str:
 		frappe.throw(_("Batch {0} is not growing").format(project))
 	tpl = frappe.get_cached_doc("Livestock Template", batch.livestock_template)
 	idx = cint(batch.livestock_stage_idx)
+	if not 0 <= idx < len(tpl.stages):
+		frappe.throw(
+			_("Batch {0} is at stage {1}, which template {2} does not have").format(project, idx, tpl.name)
+		)
 	stage = tpl.stages[idx]
 	next_stage = tpl.stages[idx + 1] if idx + 1 < len(tpl.stages) else None
 	old_slot = batch.livestock_slot
@@ -245,8 +249,13 @@ def _check_loss(entry, wo) -> None:
 		deaths_in_card(frappe.get_doc("Job Card", name))
 		for name in frappe.get_all("Job Card", filters={"work_order": wo.name, "docstatus": 1}, pluck="name")
 	)
-	fg_qty = flt(_fg_row(entry).transfer_qty)
-	if flt(entry.process_loss_qty) != deaths or fg_qty != flt(wo.qty) - deaths:
+	fg_row = _fg_row(entry)
+	loss_precision = entry.precision("process_loss_qty") or 3
+	fg_precision = fg_row.precision("transfer_qty") or 3
+	fg_qty = flt(fg_row.transfer_qty)
+	if flt(entry.process_loss_qty, loss_precision) != flt(deaths, loss_precision) or flt(
+		fg_qty, fg_precision
+	) != flt(flt(wo.qty) - deaths, fg_precision):
 		frappe.throw(
 			_("Stage loss {0} and output {1} do not match the {2} logged deaths of {3} birds").format(
 				entry.process_loss_qty, fg_qty, deaths, wo.qty

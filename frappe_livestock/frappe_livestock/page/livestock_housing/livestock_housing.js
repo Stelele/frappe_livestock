@@ -8,8 +8,13 @@ frappe.pages["livestock-housing"].on_page_load = (wrapper) => {
 	});
 	const body = $(document.createElement("div")).addClass("lv-housing-page").appendTo(page.main);
 	const load = async () => {
-		const overview = await frappe.xcall("frappe_livestock.api.batch.housing_overview");
-		body.html(overview.html);
+		try {
+			const overview = await frappe.xcall("frappe_livestock.api.batch.housing_overview");
+			body.html(overview.html);
+		} catch (error) {
+			body.empty();
+			frappe.show_alert({ message: __("Could not load housing."), indicator: "red" });
+		}
 	};
 	page.set_secondary_action(__("Refresh"), load, "refresh");
 	wrapper.livestock_load = load;

@@ -283,3 +283,13 @@ class TestSelling(ERPNextTestSuite):
 		self.assertEqual(len(si.items), 1)
 		self.assertFalse(si.items[0].batch_no)
 		self.assertFalse(si.items[0].project)
+
+	def test_retry_sell_out_only_when_selling_and_empty(self):
+		self.assertFalse(selling.retry_sell_out(CODE, "2027-01-23"))
+		self._buy_feed(CODE, 5, "2027-01-20")
+		with patch.object(selling, "_issue", side_effect=frappe.ValidationError("boom")):
+			self._sell([(f"{CODE}-S2", 495)])
+		self.assertEqual(frappe.db.get_value("Project", CODE, "livestock_status"), "Selling")
+		with freeze_time("2027-01-23 12:00:00"):
+			self.assertTrue(selling.retry_sell_out(CODE, "2027-01-23"))
+			self.assertFalse(selling.retry_sell_out(CODE, "2027-01-23"))

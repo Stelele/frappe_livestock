@@ -42,8 +42,10 @@ async function livestock_render_checklist(frm) {
 	const host = $(document.createElement("div"))
 		.addClass("lv-checklist-host")
 		.append(title)
-		.append(html)
-		.insertBefore(frm.fields_dict.livestock_week_tasks.$wrapper);
+		.append(html);
+	const tasks_field = frm.fields_dict.livestock_week_tasks;
+	if (tasks_field) host.insertBefore(tasks_field.$wrapper);
+	else frm.layout.wrapper.find(".form-page").first().prepend(host);
 
 	host.on("change", ".lv-task-check", async (event) => {
 		const input = event.currentTarget;
@@ -61,6 +63,10 @@ async function livestock_render_checklist(frm) {
 			$(input).closest(".lv-task").toggleClass("lv-task-done", !!done);
 		} catch (error) {
 			input.checked = !input.checked;
+			frappe.show_alert({
+				message: error?.message || __("Could not save the task."),
+				indicator: "red",
+			});
 		} finally {
 			input.disabled = frm.doc.docstatus !== 0;
 		}

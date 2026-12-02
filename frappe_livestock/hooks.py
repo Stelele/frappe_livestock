@@ -65,4 +65,6 @@ doc_events = {
 	},
 }
 
+extend_bootinfo = "frappe_livestock.api.batch.livestock_ui"
+
 scheduler_events = {"daily": ["frappe_livestock.livestock.scheduler.daily"]}

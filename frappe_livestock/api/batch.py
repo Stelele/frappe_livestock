@@ -28,6 +28,11 @@ def _company() -> str:
 	return frappe.db.get_single_value("Livestock Settings", "company") or erpnext.get_default_company()
 
 
+def livestock_ui(bootinfo) -> None:
+	"""extend_bootinfo: whether the user may open the batch view (the Project form checks this)."""
+	bootinfo.livestock_ui = bool(UI_ROLES.intersection(frappe.get_roles()))
+
+
 @frappe.whitelist()
 def active_batches() -> list[dict]:
 	_require(ROLES)
@@ -47,7 +52,7 @@ def project_query(doctype, txt, searchfield, start, page_len, filters):
 		rows = [
 			(b["project"], b["label"])
 			for b in purchases.active_batches(company)
-			if needle in b["label"].lower()
+			if needle in b["label"].lower() and frappe.has_permission("Project", "read", b["project"])
 		]
 		return rows[int(start) : int(start) + int(page_len)]
 	like = f"%{txt}%"
@@ -167,9 +172,14 @@ def housing_overview() -> dict:
 			row["house"],
 			{"house": row["house"], "label": _label(row["house"]), "role": row["role"], "slots": []},
 		)
+		occupied = bool(row["occupied_by"])
+		if occupied and not frappe.has_permission("Project", "read", row["occupied_by"]):
+			# a batch the user may not read is shown as occupied, without its name or status
+			row = {**row, "occupied_by": None, "batch_status": None}
 		house["slots"].append(
 			{
 				**row,
+				"occupied": occupied,
 				"label": _label(row["slot"]),
 				"colour": STATUS_COLOURS.get(row["batch_status"], "gray"),
 				"emptied": row["last_emptied_on"] and formatdate(row["last_emptied_on"]),
@@ -177,7 +187,7 @@ def housing_overview() -> dict:
 		)
 	houses = list(houses.values())
 	for house in houses:
-		house["occupied"] = sum(1 for slot in house["slots"] if slot["occupied_by"])
+		house["occupied"] = sum(1 for slot in house["slots"] if slot["occupied"])
 	return {
 		"houses": houses,
 		"html": frappe.render_template(

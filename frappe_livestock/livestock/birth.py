@@ -43,6 +43,11 @@ def _clear_cancelled_placement(row, template) -> None:
 		row.serial_and_batch_bundle = None
 
 
+def _placed_qty(row) -> int:
+	"""Birds a stocking row places: the one figure Project, Production Plan and Work Orders share."""
+	return cint(row.stock_qty or row.qty)
+
+
 def prepare_receipt(doc, method=None):
 	"""validate: checks only. A draft save must not create anything or claim a slot."""
 	if doc.is_return:
@@ -50,6 +55,8 @@ def prepare_receipt(doc, method=None):
 	for row, template in _stocking_rows(doc):
 		_clear_cancelled_placement(row, template)
 		if not row.project:
+			if _placed_qty(row) <= 0:
+				frappe.throw(_("Row {0}: the stocking item quantity must be more than 0").format(row.idx))
 			tpl = frappe.get_cached_doc("Livestock Template", template)
 			housing.pick_free_slot(tpl.stages[0].house_role, doc.company)
 
@@ -81,7 +88,7 @@ def _refuse_growing_return(doc) -> None:
 def _place(doc, row, template) -> None:
 	tpl = frappe.get_cached_doc("Livestock Template", template)
 	# pick the slot first: when none is free, nothing has been created yet
-	slot = housing.pick_free_slot(tpl.stages[0].house_role, doc.company)
+	slot = housing.pick_free_slot(tpl.stages[0].house_role, doc.company, lock=True)
 	code = batch_code(tpl.batch_prefix, doc.posting_date)
 	frappe.get_doc(
 		{
@@ -91,7 +98,7 @@ def _place(doc, row, template) -> None:
 			"expected_start_date": doc.posting_date,
 			"livestock_template": template,
 			"livestock_placement_date": doc.posting_date,
-			"livestock_placed_qty": cint(row.stock_qty or row.qty),
+			"livestock_placed_qty": _placed_qty(row),
 			"livestock_status": "Growing",
 			"livestock_stage_idx": 0,
 			"livestock_slot": slot,
@@ -123,7 +130,7 @@ def _stage_start(placement, stage) -> str:
 def _start(doc, row, template, project) -> None:
 	slot = row.warehouse
 	tpl = frappe.get_cached_doc("Livestock Template", template)
-	qty = cint(row.stock_qty)
+	qty = _placed_qty(row)
 	placement = getdate(doc.posting_date)
 	plan = _make_plan(doc.company, project, tpl, qty, placement)
 	_make_work_orders(plan, tpl, qty, placement, slot)

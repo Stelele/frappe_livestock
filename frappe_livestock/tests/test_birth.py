@@ -266,3 +266,8 @@ class TestBirth(ERPNextTestSuite):
 			[("T-Broiler Grower", 1), ("T-Broiler", 0)],
 		)
 		self.assertEqual(frappe.db.get_value("Project", CODE, "livestock_status"), "Cancelled")
+
+	def test_zero_quantity_stocking_row_rejected(self):
+		with self.assertRaises(frappe.ValidationError):
+			receive_chicks(0, "2026-12-01")
+		self.assertFalse(frappe.db.exists("Project", CODE))

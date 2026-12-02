@@ -213,3 +213,60 @@ class TestBatchApi(ERPNextTestSuite):
 		self.assertEqual(brooder["role"], "T-Brooder")
 		self.assertEqual([s["occupied_by"] for s in brooder["slots"]].count(CODE), 1)
 		self.assertIn("lv-housing", overview["html"])
+
+	def _restricted_user(self):
+		other = frappe.db.get_value("Project", {"project_name": "T-Other Farm"})
+		if not other:
+			other = (
+				frappe.get_doc(
+					{"doctype": "Project", "project_name": "T-Other Farm", "company": self.setup["company"]}
+				)
+				.insert(ignore_permissions=True)
+				.name
+			)
+		user = "lv-restricted@example.com"
+		if not frappe.db.exists("User", user):
+			frappe.get_doc(
+				{"doctype": "User", "email": user, "first_name": "Restricted", "send_welcome_email": 0}
+			).insert(ignore_permissions=True)
+		frappe.get_doc("User", user).add_roles(
+			"Manufacturing User", "Stock User", "Stock Manager", "Projects User"
+		)
+		if not frappe.db.exists("User Permission", {"user": user, "allow": "Project", "for_value": other}):
+			frappe.get_doc(
+				{"doctype": "User Permission", "user": user, "allow": "Project", "for_value": other}
+			).insert(ignore_permissions=True)
+		return user
+
+	def test_housing_overview_hides_batches_the_user_cannot_read(self):
+		receive_chicks(500, "2026-12-01")
+		frappe.set_user(self._restricted_user())
+		try:
+			overview = batch_api.housing_overview()
+		finally:
+			frappe.set_user("Administrator")
+		slots = [slot for house in overview["houses"] for slot in house["slots"] if slot["occupied"]]
+		self.assertEqual(len(slots), 1)
+		self.assertIsNone(slots[0]["occupied_by"])
+		self.assertIsNone(slots[0]["batch_status"])
+		self.assertNotIn(CODE, overview["html"])
+		self.assertIn("Occupied", overview["html"])
+
+	def test_project_query_skips_batches_the_user_cannot_read(self):
+		receive_chicks(500, "2026-12-01")
+		args = ("Project", "", "name", 0, 20, {"item_code": self.setup["feed_item"]})
+		self.assertIn(CODE, [row[0] for row in batch_api.project_query(*args)])
+		frappe.set_user(self._restricted_user())
+		try:
+			self.assertNotIn(CODE, [row[0] for row in batch_api.project_query(*args)])
+		finally:
+			frappe.set_user("Administrator")
+
+	def test_log_death_closes_only_its_own_batchs_elapsed_cards(self):
+		receive_chicks(500, "2026-12-01")
+		receive_chicks(300, "2026-12-01")
+		with freeze_time("2026-12-09 12:00:00"):
+			batch_api.log_mortality(CODE, 1, None, "2026-12-09")
+		self.assertEqual(frappe.db.get_value("Job Card", self._card(1).name, "docstatus"), 1)
+		other = frappe.db.get_value("Job Card", {"project": f"{CODE}-2", "livestock_week": 1}, "docstatus")
+		self.assertEqual(other, 0)

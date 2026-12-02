@@ -2,8 +2,6 @@
 // actions, shown on the Overview tab. The HTML is rendered server-side from
 // templates/livestock/*.html (batch_overview API); nothing is built from strings here.
 const LV_API = "frappe_livestock.api.batch";
-// who may open the batch view: keep in step with UI_ROLES in api/batch.py
-const LV_UI_ROLES = ["Manufacturing User", "Stock User", "System Manager"];
 
 frappe.ui.form.on("Project", {
 	refresh(frm) {
@@ -12,22 +10,29 @@ frappe.ui.form.on("Project", {
 		frm.fields_dict.overview_dashboard?.$wrapper.show();
 		if (frm.is_new() || !frm.doc.livestock_template) return;
 		// a user without the livestock roles sees the plain Project form, not a permission popup
-		if (!frappe.user.has_role(LV_UI_ROLES)) return;
+		if (!frappe.boot.livestock_ui) return;
 		frm.events.livestock_overview(frm);
 	},
 
 	async livestock_overview(frm) {
-		const overview = await frappe.xcall(`${LV_API}.batch_overview`, { project: frm.doc.name });
+		let overview;
+		try {
+			overview = await frappe.xcall(`${LV_API}.batch_overview`, { project: frm.doc.name });
+		} catch (error) {
+			frappe.show_alert({ message: __("Could not load the batch view."), indicator: "red" });
+			return;
+		}
 		if (!overview || frm.doc.name !== overview.code) return;
 
 		// the batch view takes the Overview tab's place: a batch has no Tasks for ERPNext's overview
 		const overview_field = frm.fields_dict.overview_dashboard;
-		overview_field.$wrapper.hide();
+		overview_field?.$wrapper.hide();
 		frm.layout.wrapper.find(".lv-batch-host").remove();
 		const host = $(document.createElement("div"))
 			.addClass("lv-batch-host")
-			.html(overview.html)
-			.insertBefore(overview_field.$wrapper);
+			.html(overview.html);
+		if (overview_field) host.insertBefore(overview_field.$wrapper);
+		else frm.layout.wrapper.find(".form-page").first().prepend(host);
 		// on a phone the form's own buttons fold into a menu, so the view carries them too
 		host.off("click.lv").on("click.lv", "[data-lv-action]", (event) => {
 			const action = event.currentTarget.dataset.lvAction;
@@ -109,6 +114,7 @@ function livestock_confirm_move(frm, overview) {
 			label: __("Moved on"),
 			reqd: 1,
 			default: frappe.datetime.get_today(),
+			max_date: frappe.datetime.str_to_obj(frappe.datetime.get_today()),
 		},
 	];
 	if (move.next_role) {
