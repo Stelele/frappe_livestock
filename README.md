@@ -1,91 +1,115 @@
 ### Frappe Livestock
 
-A simple module to make managing livestock easier
+Runs livestock batches (e.g. broilers) on standard ERPNext documents. A batch is a Project; each
+stage is a Work Order; each week is a Job Card; deaths are the Work Order's process loss; sales are
+ordinary POS or Sales Invoices. The app only creates and links those documents. ERPNext stays the
+ledger, so stock, valuation, project costing and the Gross Profit report work as usual.
 
 ### Installation
 
-This app targets **Frappe v16 and ERPNext v16** (a `before_install` guard refuses
-other majors; ERPNext is installed automatically as a `required_apps` dependency).
-
-You can install this app using the [bench](https://github.com/frappe/bench) CLI:
+Targets **Frappe v16 and ERPNext v16** (ERPNext is installed as a `required_apps` dependency).
 
 ```bash
 cd $PATH_TO_YOUR_BENCH
 bench get-app $URL_OF_THIS_REPO --branch version-16
 bench install-app frappe_livestock
+bench --site $SITE migrate
 ```
+
+### Setup (once)
+
+1. **House roles.** Create a *Livestock House Role* per kind of house, e.g. `Brooder`,
+   `Grow House`.
+2. **Houses and slots.** A house is a group Warehouse with its *Livestock House Role* set. Each
+   slot is a child Warehouse under it, holding one batch at a time. Add more slots or houses any
+   time. Every slot gets a Workstation of the same name automatically.
+3. **Items.**
+   - One stock Item per stage, plus the stocking item, all with *Has Batch No* (e.g.
+     `Day-Old Chick` → `Broiler Grower` → `Broiler`).
+   - Feed and medicine Items, grouped into Item Groups (e.g. `Feed`, `Medicine`).
+4. **Livestock Template**, one per species or production type:
+   - *Batch Prefix* (batch codes are `{prefix}-{placement date}`, e.g. `BRL-2026-12-01`);
+   - *Stocking Item* (the item whose receipt starts a batch);
+   - *Selling Warehouse* (where finished birds go to be sold);
+   - *Input Item Groups* (feed, medicine: anything bought against a batch and consumed into it);
+   - *Stages*, in order: stage item, from item, start and end week, house role;
+   - *Week Tasks*: the checklist for each week (e.g. week 2: vaccinate Gumboro).
+
+   Saving the template generates one Operation per week and one BOM per stage, and keeps them in
+   sync when you edit it.
+5. **Livestock Settings**: company, default template, and *Stage Reminder Days* (how long after the
+   expected date a move reminder turns "Overdue").
+6. **POS.** Set the POS Profile's warehouse to the template's *Selling Warehouse*.
+
+### Daily use
+
+- **Buy chicks** with a normal Purchase Receipt of the stocking item. On submit the batch is born:
+  a Project and Batch named after the placement date, the birds received into the rested-longest
+  free slot of the first stage's house, a Production Plan with one Work Order per stage, and the
+  first stage started with its week Job Cards.
+- **Buy feed and medicine** on Purchase Orders, Receipts or Invoices. Pick the batch in each
+  row's *Project* field, which lists only active batches for feed and medicine items. With one
+  active batch it is filled in on save. The stock is received into that batch's current slot (or
+  the selling warehouse once it is selling).
+- **Each week**, open the week's card from the Project (or the Livestock workspace): tick the
+  checklist, log deaths, attach photos. Elapsed weeks close themselves overnight.
+- **Log deaths** with *Log mortality* on the Project. While growing they go on the week's card;
+  while selling they are booked as a Material Issue.
+- **Move a batch** when it is due: you get a notification, and the Project shows *Move to …* (or
+  *Move to selling* for the last stage). Confirm the date and slot. Nothing moves until you
+  confirm.
+- **Sell** at the POS or on a Sales Invoice with update stock. The oldest batch is picked first
+  when no batch is chosen.
+
+The *Livestock* workspace shows active batches, birds alive, moves due and a housing view
+(each slot's occupant, or how long it has rested).
+
+### What the app does for you
+
+- On chick receipt: creates the Project, batches, Production Plan, Work Orders and week Job Cards.
+- Routes feed and medicine to the chosen batch's slot and stamps the row's project.
+- Closes each elapsed week card, writing one time log for the whole week (no timers). A stage's
+  last card stays open until you confirm the move.
+- Reminds Manufacturing Users when a move is due, and again as "Overdue" after the set days.
+- On a confirmed move: closes the stage's cards, consumes the feed and medicine sitting in the
+  slot into the stage's cost, converts the birds with process loss equal to the deaths logged in
+  that stage, moves them to a free slot of the next house (or to the selling warehouse), frees the
+  old slot and starts the next stage.
+- On every sale: stamps each invoice row's project from its batch, so revenue lands on the batch.
+- When the last bird is sold or dies: writes off feed bought while selling to the batch, marks the
+  Project Completed and frees the slot.
+- Shows per-batch numbers on the Project: age, week, stage, location, alive, deaths, cost to date,
+  cost per bird, revenue and profit.
+
+Loss on a batch only ever comes from logged deaths.
+
+### Notes
+
+- **Capacity planning is switched off** in Manufacturing Settings on every migrate. This is
+  required: with it on, ERPNext's capacity planning rejects the week-long operations the week
+  Job Cards are built from.
+- Slot Workstations have a production capacity of 2, so a batch leaving a slot and the next one
+  arriving can overlap on the handover day.
+- Moves need the Manufacturing User, Stock Manager or System Manager role.
+
+### Tests
+
+Run on a dedicated test site:
+
+```bash
+bench --site livestock_test.localhost run-tests --app frappe_livestock
+```
+
+`tests/test_lifecycle.py` walks one broiler batch from chick receipt to sell-out.
 
 ### Contributing
 
-This app uses `pre-commit` for code formatting and linting. Please [install pre-commit](https://pre-commit.com/#installation) and enable it for this repository:
+This app uses `pre-commit` (ruff, eslint, prettier, pyupgrade):
 
 ```bash
 cd apps/frappe_livestock
 pre-commit install
 ```
-
-Pre-commit is configured to use the following tools for checking and formatting your code:
-
-- ruff
-- eslint
-- prettier
-- pyupgrade
-
-### Roles & setup
-
-`installer.ensure_livestock_roles` (runs on migrate) seeds two roles:
-
-| Role | Access |
-|---|---|
-| Livestock Manager | full perms on all livestock doctypes + both Pages + reporting gate |
-| Livestock Operator | create/read/write/report on Feed Event, Mortality, Livestock Weight; read on Livestock Batch/Type/Housing |
-
-Reporting/batch pages admit System Manager / Livestock Dashboard / Livestock Manager.
-Operators do **not** see the purchase-entry page (403 "Not permitted").
-
-- `finished_item` must be set on the Livestock Type before sale allocation activates.
-- `stocking_item` must be set on the Livestock Type before the batch's "Buy day-old chicks" action works.
-
-### Feed semantics
-
-A Feed Event is one **"feed consumed"** record (qty required, Feeding Date).
-Legacy Open/Finish bag pairs were folded by the `fold_feed_events` patch.
-
-### Batch naming
-
-`{type} {date}`; collisions get ` 2`, ` 3`, …
-
-### Workspace, scheduler, sales
-
-- **Livestock** workspace ships 12 shortcuts; purchase-entry and batch-dashboard
-  pages are rewritten on Frappe page primitives (shared `livestock_forms.js`;
-  buy dialog defaults come from `get_purchase_context`).
-- Daily scheduler nudges run via `tasks.daily` (`scheduler_events.daily`).
-- Housing moves log comments; allocation overwrite needs `force=` confirm;
-  batch sales go through `api.sales.create_batch_sales_invoice`.
-
-### Tests
-
-```bash
-bench --site development.localhost run-tests --app frappe_livestock
-```
-
-### Reporting API (for dashboard consumers)
-
-Read-only surface under `frappe_livestock.api.reporting.*`:
-
-| Endpoint | Returns |
-|---|---|
-| `portfolio(company?, status?, from_date?, to_date?)` | one row per batch: stage, age, remaining, cost, cost/bird, revenue, profit, margin |
-| `batch_pl(batch, from_date?, to_date?)` | cost lines by category (chicks/feed/medicine), revenue lines, totals |
-| `batch_gl_entries(batch, from_date?, to_date?)` | GL Entries of every voucher the batch's cost/sale allocations point at |
-| `feed_timeline(batch?, from_date?, to_date?)` | raw feed-consumed rows |
-| `mortality_rows(batch?, from_date?, to_date?)` | raw death rows |
-
-Rules: raw rows out — bucketing/grouping/charting is the consumer's job;
-nothing here mutates; revenue comes from the `Batch Sale` ledger that the
-Sales Invoice on_submit hook writes (and on_cancel revokes). Call with token
-auth: `Authorization: token <api_key>:<api_secret>`.
 
 ### License
 
