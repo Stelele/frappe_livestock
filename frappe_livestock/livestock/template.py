@@ -1,3 +1,4 @@
+import erpnext
 import frappe
 from frappe import _
 
@@ -14,6 +15,14 @@ def get_stage(template: str, idx: int) -> frappe._dict:
 
 
 def validate_stages(template_doc) -> None:
+	if not template_doc.stages:
+		frappe.throw(_("A livestock template needs at least one stage"))
+	if not frappe.db.get_value("Item", template_doc.stocking_item, "has_batch_no"):
+		frappe.throw(
+			_("Stocking item {0} must be batch tracked (tick Has Batch No on the Item)").format(
+				template_doc.stocking_item
+			)
+		)
 	previous = None
 	for stage in template_doc.stages:
 		if previous is None:
@@ -71,15 +80,22 @@ def _bom_signature(bom):
 	)
 
 
+def _company() -> str:
+	"""The livestock company, never the saving user's own default."""
+	return (
+		frappe.db.get_single_value("Livestock Settings", "company")
+		or erpnext.get_default_company()
+		or frappe.db.get_value("Company", {}, "name")
+	)
+
+
 def _make_bom(stage, template_doc):
 	bom = frappe.get_doc(
 		{
 			"doctype": "BOM",
 			"item": stage.stage_item,
 			"quantity": 1,
-			"company": frappe.defaults.get_defaults().get("company")
-			or frappe.db.get_single_value("Global Defaults", "default_company")
-			or frappe.db.get_value("Company", {}, "name"),
+			"company": _company(),
 			"with_operations": 1,
 			"is_active": 1,
 			"is_default": 1,
@@ -112,6 +128,7 @@ def sync_template(template_doc) -> None:
 				continue
 		new = _make_bom(stage, template_doc)
 		if current and current != new:
-			frappe.db.set_value("BOM", current, {"is_default": 0, "is_active": 0})
+			# superseded, not retired: batches already growing keep using it in their Work Orders
+			frappe.db.set_value("BOM", current, "is_default", 0)
 		stage.bom = new
 		frappe.db.set_value("Livestock Template Stage", stage.name, "bom", new)
