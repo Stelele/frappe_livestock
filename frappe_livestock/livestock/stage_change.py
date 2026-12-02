@@ -2,7 +2,8 @@
 
 `confirm` books the stage's Work Order Manufacture entry. Its process loss is what ERPNext adds up
 from the week cards, i.e. exactly the logged deaths; input items (feed, medicine) in the batch's
-slot are consumed into the survivors' valuation. The batch then moves to a new slot (or, after the
+slot up to the move's posting date are consumed into the survivors' valuation; any that arrived later
+are transferred on to the batch's new location. The batch then moves to a new slot (or, after the
 final stage, to the selling warehouse) and the next stage's Work Order starts.
 """
 
@@ -11,6 +12,7 @@ from datetime import datetime, time
 import frappe
 from erpnext.manufacturing.doctype.work_order.work_order import make_stock_entry
 from erpnext.stock.doctype.batch.batch import get_batch_qty
+from erpnext.stock.utils import get_stock_balance
 from frappe import _
 from frappe.utils import add_days, cint, flt, getdate
 
@@ -94,10 +96,13 @@ def _confirm(project: str, posting_date: str, slot: str | None) -> str:
 		frappe.throw(_("Batch {0} has no submitted Work Order for {1}").format(project, stage.stage_item))
 
 	_close_open_cards(wo.name, posting_date)
-	entry = _manufacture_entry(batch, tpl, stage, wo, posting_date, target, current_location(project))
+	location = current_location(project)
+	entry = _manufacture_entry(batch, tpl, stage, wo, posting_date, target, location)
 	entry.insert(ignore_permissions=True)
 	_check_loss(entry, wo)
 	entry.submit()
+	# feed and medicine that arrived in the old slot after the move belong to the next stage
+	_carry_later_inputs(batch, tpl.name, location, target)
 
 	if next_stage:
 		housing.release(old_slot, on_date=posting_date)
@@ -152,7 +157,7 @@ def _manufacture_entry(batch, tpl, stage, wo, posting_date, target, location):
 			row.use_serial_batch_fields = 1
 			row.serial_and_batch_bundle = None
 			row.batch_no = stage_batch_id(code, stage.from_item, template)
-	for item_code, qty, batch_no in _inputs_in(location, template):
+	for item_code, qty, batch_no in _inputs_in(location, template, posting_date, entry.posting_time):
 		uom = frappe.get_cached_value("Item", item_code, "stock_uom")
 		entry.append(
 			"items",
@@ -171,24 +176,63 @@ def _manufacture_entry(batch, tpl, stage, wo, posting_date, target, location):
 	return entry
 
 
-def _inputs_in(location: str, template: str) -> list[tuple]:
-	"""(item, qty, batch) for every input item held in the batch's location (one batch per slot)."""
+def _inputs_in(location: str, template: str, posting_date=None, posting_time=None) -> list[tuple]:
+	"""(item, qty, batch) for every input item held in the batch's location (one batch per slot).
+
+	With `posting_date`, the stock held then: a backdated move never consumes stock that came later.
+	"""
+	as_of = {"posting_date": posting_date, "posting_time": posting_time} if posting_date else {}
 	rows = []
-	for stock in frappe.get_all(
-		"Bin",
-		filters={"warehouse": location, "actual_qty": [">", 0]},
-		fields=["item_code", "actual_qty"],
-		order_by="item_code",
+	for item_code in frappe.get_all(
+		"Bin", filters={"warehouse": location}, pluck="item_code", order_by="item_code", distinct=True
 	):
-		if not is_input_item(stock.item_code, template):
+		if not is_input_item(item_code, template):
 			continue
-		if frappe.get_cached_value("Item", stock.item_code, "has_batch_no"):
-			for row in get_batch_qty(warehouse=location, item_code=stock.item_code):
+		if frappe.get_cached_value("Item", item_code, "has_batch_no"):
+			for row in get_batch_qty(warehouse=location, item_code=item_code, **as_of):
 				if flt(row.qty) > 0:
-					rows.append((stock.item_code, flt(row.qty), row.batch_no))
+					rows.append((item_code, flt(row.qty), row.batch_no))
 		else:
-			rows.append((stock.item_code, flt(stock.actual_qty), None))
+			if as_of:
+				qty = flt(get_stock_balance(item_code, location, posting_date, posting_time))
+			else:
+				qty = flt(
+					frappe.db.get_value("Bin", {"item_code": item_code, "warehouse": location}, "actual_qty")
+				)
+			if qty > 0:
+				rows.append((item_code, qty, None))
 	return rows
+
+
+def _carry_later_inputs(batch, template: str, location: str, target: str) -> str | None:
+	"""Transfer whatever input stock is still in the old location to the batch's new one."""
+	rows = _inputs_in(location, template)
+	if not rows or location == target:
+		return None
+	entry = frappe.get_doc(
+		{
+			"doctype": "Stock Entry",
+			"stock_entry_type": "Material Transfer",
+			"purpose": "Material Transfer",
+			"company": batch.company,
+			"project": batch.name,
+			"items": [
+				{
+					"item_code": item_code,
+					"qty": qty,
+					"s_warehouse": location,
+					"t_warehouse": target,
+					"project": batch.name,
+					"use_serial_batch_fields": 1 if batch_no else 0,
+					"batch_no": batch_no,
+				}
+				for item_code, qty, batch_no in rows
+			],
+		}
+	)
+	entry.insert(ignore_permissions=True)
+	entry.submit()
+	return entry.name
 
 
 def _fg_row(entry):
