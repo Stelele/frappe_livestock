@@ -21,7 +21,7 @@ class TestPurchases(ERPNextTestSuite):
 		)
 		self.a, self.b = self.setup["brooder_slots"]
 
-	def _purchase(self, item="T-Feed", project=None):
+	def _purchase(self, item="T-Feed", project=None, warehouse=None):
 		doc = frappe.get_doc(
 			{
 				"doctype": "Purchase Receipt",
@@ -29,7 +29,9 @@ class TestPurchases(ERPNextTestSuite):
 				"supplier": self.setup["supplier"],
 				"posting_date": "2026-12-01",
 				"set_posting_time": 1,
-				"items": [{"item_code": item, "qty": 10, "rate": 1, "project": project}],
+				"items": [
+					{"item_code": item, "qty": 10, "rate": 1, "project": project, "warehouse": warehouse}
+				],
 			}
 		)
 		doc.insert(ignore_permissions=True)
@@ -43,6 +45,27 @@ class TestPurchases(ERPNextTestSuite):
 		receive_chicks(100, "2026-11-30")
 		row = self._purchase()
 		self.assertEqual(row.project, FIRST)
+		self.assertEqual(row.warehouse, self.a)
+
+	def test_feed_into_ordinary_store_not_claimed_by_single_batch(self):
+		receive_chicks(100, "2026-11-30")
+		store = frappe.db.get_value(
+			"Warehouse",
+			{"company": self.setup["company"], "is_group": 0, "warehouse_name": "Stores"},
+			"name",
+		)
+		row = self._purchase(warehouse=store)
+		self.assertFalse(row.project)
+		self.assertEqual(row.warehouse, store)
+
+	def test_chosen_batch_routes_even_from_ordinary_store(self):
+		receive_chicks(100, "2026-11-30")
+		store = frappe.db.get_value(
+			"Warehouse",
+			{"company": self.setup["company"], "is_group": 0, "warehouse_name": "Stores"},
+			"name",
+		)
+		row = self._purchase(project=FIRST, warehouse=store)
 		self.assertEqual(row.warehouse, self.a)
 
 	def test_chosen_batch_respected_with_two_active(self):

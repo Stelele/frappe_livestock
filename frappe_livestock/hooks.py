@@ -49,13 +49,12 @@ doc_events = {
 		"validate": "frappe_livestock.livestock.selling.stamp_project",
 		"on_submit": "frappe_livestock.livestock.selling.check_sell_out",
 	},
-	"Purchase Order": {"validate": "frappe_livestock.livestock.purchases.route_input_rows"},
-	"Purchase Invoice": {"validate": "frappe_livestock.livestock.purchases.route_input_rows"},
+	# before_validate: the row's warehouse is still the user's, before ERPNext fills item defaults
+	"Purchase Order": {"before_validate": "frappe_livestock.livestock.purchases.route_input_rows"},
+	"Purchase Invoice": {"before_validate": "frappe_livestock.livestock.purchases.route_input_rows"},
 	"Purchase Receipt": {
-		"validate": [
-			"frappe_livestock.livestock.birth.prepare_receipt",
-			"frappe_livestock.livestock.purchases.route_input_rows",
-		],
+		"before_validate": "frappe_livestock.livestock.purchases.route_input_rows",
+		"validate": "frappe_livestock.livestock.birth.prepare_receipt",
 		"before_submit": "frappe_livestock.livestock.birth.place_batch",
 		"on_submit": "frappe_livestock.livestock.birth.on_receipt_submit",
 		"before_cancel": "frappe_livestock.livestock.birth.before_receipt_cancel",

@@ -50,8 +50,22 @@ def _stocks(doc) -> bool:
 	return doc.doctype != "Purchase Invoice" or cint(doc.get("update_stock"))
 
 
+def is_livestock_location(warehouse: str | None) -> bool:
+	"""A house slot (child of a house-role group) or some template's selling warehouse."""
+	if not warehouse:
+		return False
+	if frappe.db.exists("Livestock Template", {"selling_warehouse": warehouse}):
+		return True
+	parent = frappe.db.get_value("Warehouse", warehouse, "parent_warehouse")
+	return bool(parent and frappe.db.get_value("Warehouse", parent, "livestock_house_role"))
+
+
 def route_input_rows(doc, method=None):
-	"""validate on Purchase Order / Receipt / Invoice: send input-item rows to their batch's location."""
+	"""before_validate on Purchase Order / Receipt / Invoice: send input-item rows to their batch's location.
+
+	A row with a batch chosen always goes to that batch. A row without one is given the only active
+	batch, unless the user sent it to an ordinary (non-livestock) warehouse, e.g. a feed store.
+	"""
 	if not doc.get("company"):
 		return
 	active = None
@@ -63,6 +77,8 @@ def route_input_rows(doc, method=None):
 			if status not in ACTIVE:
 				continue
 		else:
+			if _stocks(doc) and row.warehouse and not is_livestock_location(row.warehouse):
+				continue
 			if active is None:
 				active = frappe.get_all(
 					"Project",
