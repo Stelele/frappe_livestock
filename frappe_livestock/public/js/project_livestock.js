@@ -5,6 +5,9 @@ const LV_API = "frappe_livestock.api.batch";
 
 frappe.ui.form.on("Project", {
 	refresh(frm) {
+		// Frappe reuses the form: a batch's view must not linger on the next Project opened
+		frm.layout.wrapper.find(".lv-batch-host").remove();
+		frm.fields_dict.overview_dashboard?.$wrapper.show();
 		if (frm.is_new() || !frm.doc.livestock_template) return;
 		frm.events.livestock_overview(frm);
 	},
@@ -16,13 +19,11 @@ frappe.ui.form.on("Project", {
 		// the batch view takes the Overview tab's place: a batch has no Tasks for ERPNext's overview
 		const overview_field = frm.fields_dict.overview_dashboard;
 		overview_field.$wrapper.hide();
-		let host = frm.layout.wrapper.find(".lv-batch-host");
-		if (!host.length) {
-			host = $(document.createElement("div"))
-				.addClass("lv-batch-host")
-				.insertBefore(overview_field.$wrapper);
-		}
-		host.html(overview.html);
+		frm.layout.wrapper.find(".lv-batch-host").remove();
+		const host = $(document.createElement("div"))
+			.addClass("lv-batch-host")
+			.html(overview.html)
+			.insertBefore(overview_field.$wrapper);
 		// on a phone the form's own buttons fold into a menu, so the view carries them too
 		host.off("click.lv").on("click.lv", "[data-lv-action]", (event) => {
 			const action = event.currentTarget.dataset.lvAction;

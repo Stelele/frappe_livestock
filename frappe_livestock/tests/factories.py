@@ -252,8 +252,12 @@ def demo_batch() -> dict:
 		}
 		for week in range(1, 5):
 			card = frappe.get_doc("Job Card", {"project": growing_code, "livestock_week": week})
+			if week == 4:
+				# the open week gets a longer, half-done checklist to show the capture view
+				for task, done in (("Weigh a sample of 10 birds", 1), ("Clean and refill drinkers", 0)):
+					card.append("livestock_week_tasks", {"task": task, "done": done})
 			for row in card.livestock_week_tasks:
-				row.done = 1
+				row.done = row.done if week == 4 else 1
 			start = frappe.utils.add_days("2026-11-05", (week - 1) * 7 + 1)
 			for qty, reason in deaths[week]:
 				card.append("livestock_mortality", {"date": start, "qty": qty, "reason": reason})
