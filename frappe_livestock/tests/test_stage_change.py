@@ -249,3 +249,21 @@ class TestStageChange(ERPNextTestSuite):
 		for slot, occupant in occupants.items():
 			self.assertEqual(frappe.db.get_value("Warehouse", slot, "livestock_occupied_by"), occupant)
 		self.assertEqual(frappe.db.get_value("Project", CODE, "livestock_stage_idx"), 0)
+
+	def test_template_edit_mid_batch_keeps_old_boms_usable(self):
+		receive_chicks(500, "2026-12-01")
+		tpl = frappe.get_doc("Livestock Template", self.setup["template"])
+		old = [s.bom for s in tpl.stages]
+		self.addCleanup(frappe.clear_document_cache, "Livestock Template", tpl.name)
+		# both stages change shape, so both BOMs the batch's Work Orders use are superseded
+		tpl.stages[0].end_week = 3
+		tpl.stages[1].start_week = 4
+		tpl.save()
+		tpl.reload()
+		self.assertNotEqual(old, [s.bom for s in tpl.stages])
+		for bom in old:
+			self.assertEqual(frappe.db.get_value("BOM", bom, ["is_default", "is_active"]), (0, 1))
+
+		self._confirm("2026-12-29")
+		self.assertEqual(frappe.db.get_value("Project", CODE, "livestock_stage_idx"), 1)
+		self.assertEqual(frappe.db.get_value("Work Order", self._wo("T-Broiler"), "docstatus"), 1)

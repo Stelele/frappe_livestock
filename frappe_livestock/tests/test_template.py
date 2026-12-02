@@ -42,9 +42,65 @@ class TestTemplateSync(ERPNextTestSuite):
 		doc.save()
 		doc.reload()
 		self.assertNotEqual(old, doc.stages[1].bom)
-		self.assertEqual(frappe.db.get_value("BOM", old, ["is_default", "is_active"]), (0, 0))
+		self.assertEqual(frappe.db.get_value("BOM", old, ["is_default", "is_active"]), (0, 1))
 
 	def test_gap_between_stages_rejected(self):
 		doc = frappe.get_doc("Livestock Template", self.template)
 		doc.stages[1].start_week = 6
 		self.assertRaises(frappe.ValidationError, doc.save)
+
+	def test_bom_company_is_livestock_settings_company(self):
+		company = self.setup["company"]
+		other = frappe.db.get_value("Company", {"name": ["!=", company]}, "name")
+		frappe.db.set_single_value("Livestock Settings", "company", company)
+		frappe.defaults.set_user_default("company", other)
+		self.addCleanup(frappe.defaults.clear_user_default, "company")
+		self.addCleanup(frappe.clear_document_cache, "Livestock Template", self.template)
+		doc = frappe.get_doc("Livestock Template", self.template)
+		doc.stages[1].end_week = 8
+		doc.save()
+		doc.reload()
+		self.assertEqual(frappe.db.get_value("BOM", doc.stages[1].bom, "company"), company)
+
+	def _new_template(self, **values):
+		return frappe.get_doc(
+			{
+				"doctype": "Livestock Template",
+				"template_name": "T-Bad Template",
+				"batch_prefix": "T-BAD",
+				"stocking_item": "T-Day-Old Chick",
+				"selling_warehouse": self.setup["selling_warehouse"],
+				"stages": [
+					{
+						"stage_item": "T-Broiler Grower",
+						"from_item": "T-Day-Old Chick",
+						"start_week": 1,
+						"end_week": 4,
+						"house_role": "T-Brooder",
+					}
+				],
+				**values,
+			}
+		)
+
+	def test_template_needs_a_stage(self):
+		with self.assertRaisesRegex(frappe.ValidationError, "at least one stage"):
+			self._new_template(stages=[]).insert(ignore_permissions=True)
+
+	def test_stocking_item_must_be_batch_tracked(self):
+		item = "T-Untracked Chick"
+		if not frappe.db.exists("Item", item):
+			frappe.get_doc(
+				{
+					"doctype": "Item",
+					"item_code": item,
+					"item_name": item,
+					"item_group": "All Item Groups",
+					"stock_uom": "Nos",
+					"is_stock_item": 1,
+				}
+			).insert(ignore_permissions=True)
+		doc = self._new_template(stocking_item=item)
+		doc.stages[0].from_item = item
+		with self.assertRaisesRegex(frappe.ValidationError, f"Stocking item {item} must be batch tracked"):
+			doc.insert(ignore_permissions=True)
