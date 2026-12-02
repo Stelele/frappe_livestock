@@ -2,6 +2,8 @@
 // actions, shown on the Overview tab. The HTML is rendered server-side from
 // templates/livestock/*.html (batch_overview API); nothing is built from strings here.
 const LV_API = "frappe_livestock.api.batch";
+// who may open the batch view: keep in step with UI_ROLES in api/batch.py
+const LV_UI_ROLES = ["Manufacturing User", "Stock User", "System Manager"];
 
 frappe.ui.form.on("Project", {
 	refresh(frm) {
@@ -9,6 +11,8 @@ frappe.ui.form.on("Project", {
 		frm.layout.wrapper.find(".lv-batch-host").remove();
 		frm.fields_dict.overview_dashboard?.$wrapper.show();
 		if (frm.is_new() || !frm.doc.livestock_template) return;
+		// a user without the livestock roles sees the plain Project form, not a permission popup
+		if (!frappe.user.has_role(LV_UI_ROLES)) return;
 		frm.events.livestock_overview(frm);
 	},
 
