@@ -4,8 +4,6 @@ from frappe.tests.classes.context_managers import freeze_time
 
 from frappe_livestock.livestock import stage_change
 
-PREFIX = "T-"
-
 
 def _company():
 	company = erpnext.get_default_company() or frappe.defaults.get_global_default("company")
@@ -159,14 +157,8 @@ def run_to_selling(qty: int, placement_date: str, grow_on: str, sell_on: str) ->
 
 	The confirms run with time frozen at their dates (ERPNext rejects future posting dates).
 	"""
-	template = make_broiler_setup()["template"]
-	receive_chicks(qty, placement_date)
-	code = frappe.db.get_value(
-		"Project",
-		{"livestock_template": template, "livestock_placement_date": placement_date},
-		"name",
-		order_by="creation desc",
-	)
+	receipt = receive_chicks(qty, placement_date)
+	code = frappe.db.get_value("Purchase Receipt Item", {"parent": receipt}, "project")
 	for on in (grow_on, sell_on):
 		with freeze_time(f"{on} 12:00:00"):
 			stage_change.confirm(code, on)
@@ -251,7 +243,10 @@ def demo_batch() -> dict:
 			4: [(2, None)],
 		}
 		for week in range(1, 5):
-			card = frappe.get_doc("Job Card", {"project": growing_code, "livestock_week": week})
+			card = frappe.get_doc(
+				"Job Card",
+				{"project": growing_code, "livestock_week": week, "docstatus": ["<", 2]},
+			)
 			if week == 4:
 				# the open week gets a longer, half-done checklist to show the capture view
 				for task, done in (("Weigh a sample of 10 birds", 1), ("Clean and refill drinkers", 0)):

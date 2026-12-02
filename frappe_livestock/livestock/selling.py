@@ -263,6 +263,17 @@ def check_sell_out(doc, method=None):
 			_try_sell_out(project, doc.posting_date)
 
 
+def retry_sell_out(project: str, on_date: str) -> bool:
+	"""Sell out a Selling batch that has no birds left; True when it ended up completed."""
+	if frappe.db.get_value("Project", project, "livestock_status") != "Selling":
+		return False
+	tpl, _final_item, batch_no = _selling_context(project)
+	if _birds_left(batch_no, tpl.selling_warehouse) > 0:
+		return False
+	_try_sell_out(project, on_date)
+	return frappe.db.get_value("Project", project, "livestock_status") == "Completed"
+
+
 def _try_sell_out(project: str, on_date: str) -> None:
 	"""Sell out, but never let a write-off failure undo the sale or death that emptied the batch.
 

@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 import frappe
 from erpnext.tests.utils import ERPNextTestSuite
 from frappe.tests.classes.context_managers import freeze_time
@@ -60,3 +62,13 @@ class TestScheduler(ERPNextTestSuite):
 		self._daily("2027-01-20")
 		self.assertFalse(frappe.db.exists("Stock Entry", {"project": CODE, "purpose": "Manufacture"}))
 		self.assertEqual(frappe.db.get_value("Project", CODE, "livestock_stage_idx"), 0)
+
+	def test_failing_reminders_do_not_block_other_steps(self):
+		receive_chicks(500, "2026-12-01")
+		errors = frappe.db.count("Error Log")
+		with patch.object(reminders, "notify_due", side_effect=RuntimeError("boom")):
+			self._daily("2026-12-09")
+		self.assertEqual(
+			frappe.db.get_value("Job Card", {"project": CODE, "livestock_week": 1}, "docstatus"), 1
+		)
+		self.assertEqual(frappe.db.count("Error Log"), errors + 1)

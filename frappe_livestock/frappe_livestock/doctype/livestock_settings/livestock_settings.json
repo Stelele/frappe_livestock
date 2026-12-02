@@ -5,7 +5,6 @@
  "engine": "InnoDB",
  "field_order": [
   "company",
-  "default_template",
   "stage_reminder_days"
  ],
  "fields": [
@@ -15,12 +14,6 @@
    "label": "Company",
    "options": "Company",
    "reqd": 1
-  },
-  {
-   "fieldname": "default_template",
-   "fieldtype": "Link",
-   "label": "Default Template",
-   "options": "Livestock Template"
   },
   {
    "default": "3",
