@@ -194,7 +194,9 @@ class TestBirth(ERPNextTestSuite):
 			).insert(ignore_permissions=True)
 		self.assertIn("T-Brooder", str(ctx.exception))
 
-	def test_cancel_return_keeps_batch(self):
+	def test_return_of_growing_batch_chicks_refused(self):
+		# a return would leave the stage-1 Work Order expecting the returned chicks: deaths on arrival
+		# are mortality, so the stage's loss still equals its logged deaths
 		pr = receive_chicks(500, "2026-12-01")
 		ret = make_return_doc("Purchase Receipt", pr)
 		ret.posting_date = "2026-12-01"
@@ -202,10 +204,39 @@ class TestBirth(ERPNextTestSuite):
 		ret.items[0].qty = -10
 		ret.items[0].received_qty = -10
 		ret.insert(ignore_permissions=True)
-		ret.submit()
-		self.assertEqual(ret.items[0].project, CODE)
+		with self.assertRaisesRegex(frappe.ValidationError, "as mortality on the batch instead of a return"):
+			ret.submit()
+		self.assertEqual(frappe.db.get_value("Project", CODE, "livestock_status"), "Growing")
 
-		ret.cancel()
+	def test_receipt_recorded_on_project(self):
+		pr = receive_chicks(500, "2026-12-01")
+		self.assertEqual(frappe.db.get_value("Project", CODE, "livestock_receipt"), pr)
+
+	def test_cancel_other_receipt_into_batch_keeps_batch(self):
+		receive_chicks(500, "2026-12-01")
+		top_up = frappe.get_doc(
+			{
+				"doctype": "Purchase Receipt",
+				"company": self.setup["company"],
+				"supplier": self.setup["supplier"],
+				"posting_date": "2026-12-01",
+				"set_posting_time": 1,
+				"items": [
+					{
+						"item_code": "T-Day-Old Chick",
+						"qty": 20,
+						"rate": 1,
+						"project": CODE,
+						"warehouse": self.a,
+						"use_serial_batch_fields": 1,
+						"batch_no": f"{CODE}-DOC",
+					}
+				],
+			}
+		)
+		top_up.insert(ignore_permissions=True)
+		top_up.submit()
+		top_up.cancel()
 		self.assertEqual(frappe.db.get_value("Project", CODE, "livestock_status"), "Growing")
 		self.assertEqual(
 			[(w.production_item, w.docstatus) for w in self._work_orders(CODE)],
