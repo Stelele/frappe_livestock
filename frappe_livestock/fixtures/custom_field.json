@@ -116,6 +116,18 @@
  },
  {
   "doctype": "Custom Field",
+  "dt": "Project",
+  "fieldname": "livestock_receipt",
+  "fieldtype": "Link",
+  "label": "Livestock Receipt",
+  "insert_after": "livestock_production_plan",
+  "name": "Project-livestock_receipt",
+  "module": "Frappe Livestock",
+  "read_only": 1,
+  "options": "Purchase Receipt"
+ },
+ {
+  "doctype": "Custom Field",
   "dt": "Batch",
   "fieldname": "livestock_project",
   "fieldtype": "Link",

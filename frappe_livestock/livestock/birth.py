@@ -60,12 +60,22 @@ def place_batch(doc, method=None):
 	Runs inside the submit transaction, so a later failure rolls all of it back.
 	"""
 	if doc.is_return:
+		_refuse_growing_return(doc)
 		return
 	for row, template in _stocking_rows(doc):
 		_clear_cancelled_placement(row, template)
 		if not row.project:
 			_place(doc, row, template)
 			doc.flags.livestock_placed = row.project
+
+
+def _refuse_growing_return(doc) -> None:
+	"""A stage's Work Order is sized at placement: returned birds would break its loss == deaths."""
+	for row in doc.items:
+		template = template_for_stocking_item(row.item_code)
+		project = template and _batch_project(row, template)
+		if project and frappe.db.get_value("Project", project, "livestock_status") == "Growing":
+			frappe.throw(_("Record dead-on-arrival chicks as mortality on the batch instead of a return."))
 
 
 def _place(doc, row, template) -> None:
@@ -85,6 +95,7 @@ def _place(doc, row, template) -> None:
 			"livestock_status": "Growing",
 			"livestock_stage_idx": 0,
 			"livestock_slot": slot,
+			"livestock_receipt": doc.name,
 		}
 	).insert(set_name=code, ignore_permissions=True)
 	housing.occupy(slot, code)
@@ -218,7 +229,13 @@ def _make_work_orders(plan, tpl, qty, placement, slot) -> None:
 
 
 def _receipt_projects(doc) -> list[str]:
-	return [p for row, template in _stocking_rows(doc) if (p := _batch_project(row, template))]
+	"""Batches this very receipt placed; another receipt hand-set to a batch's project is not one."""
+	return [
+		p
+		for row, template in _stocking_rows(doc)
+		if (p := _batch_project(row, template))
+		and frappe.db.get_value("Project", p, "livestock_receipt") == doc.name
+	]
 
 
 def before_receipt_cancel(doc, method=None):
