@@ -1,6 +1,7 @@
 import frappe
 from erpnext.manufacturing.doctype.work_order.work_order import get_upstream_process_loss, stop_unstop
 from erpnext.tests.utils import ERPNextTestSuite
+from frappe.tests.classes.context_managers import freeze_time
 from frappe.utils import get_datetime
 
 from frappe_livestock.livestock.week_cards import close_card, close_elapsed_cards, week_bounds
@@ -116,6 +117,24 @@ class TestWeekCards(ERPNextTestSuite):
 		close_card(name, on=get_datetime("2026-12-05 10:00:00"))
 		log = frappe.get_doc("Job Card", name).time_logs[0]
 		self.assertEqual(get_datetime(log.to_time), get_datetime("2026-12-05 10:00:00"))
+
+	def test_owner_submits_card_mid_week(self):
+		receive_chicks(500, "2026-12-01")
+		name = self._card(CODE, 1)
+		with freeze_time("2026-12-04 10:00:00"):
+			card = self._log_deaths(name, 2)
+			# the owner presses Submit on the form: no time log was written by hand
+			card.submit()
+
+		card = frappe.get_doc("Job Card", name)
+		self.assertEqual(card.docstatus, 1)
+		self.assertEqual(len(card.time_logs), 1)
+		log = card.time_logs[0]
+		self.assertEqual(get_datetime(log.from_time), get_datetime("2026-12-01 00:00:00"))
+		self.assertEqual(get_datetime(log.to_time), get_datetime("2026-12-04 10:00:00"))
+		self.assertEqual(card.process_loss_qty, 2)
+		self.assertEqual(card.total_completed_qty, 498)
+		self.assertEqual(frappe.db.get_value("Job Card", self._card(CODE, 2), "for_quantity"), 498)
 
 	def test_close_elapsed_cards_only_past_weeks(self):
 		receive_chicks(500, "2026-12-01")

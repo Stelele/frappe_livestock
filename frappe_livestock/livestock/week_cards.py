@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 
 import frappe
 from frappe import _
-from frappe.utils import cint, get_datetime, getdate
+from frappe.utils import cint, get_datetime, getdate, now_datetime
 
 WEEK_SUFFIX = re.compile(r" W(\d+)$")
 
@@ -73,11 +73,8 @@ def _birds_in(card) -> float:
 	return min(row.completed_qty for row in previous if row.sequence_id == last)
 
 
-def close_card(card_name: str, on: datetime | None = None) -> None:
-	"""Write one time log spanning the week (cut at `on` when closing early) and submit the card."""
-	card = frappe.get_doc("Job Card", card_name)
-	if card.docstatus != 0:
-		return
+def fill_week_log(card, on: datetime | None = None) -> None:
+	"""Give the card its one time log spanning the week, cut at `on` when it closes early."""
 	start, end = week_bounds(card.project, card.livestock_week)
 	if on:
 		# a batch moved before this week began gets a zero-length log at the move: none outlives it
@@ -95,9 +92,32 @@ def close_card(card_name: str, on: datetime | None = None) -> None:
 		},
 	)
 	card.process_loss_qty = deaths
+
+
+def close_card(card_name: str, on: datetime | None = None) -> None:
+	"""Write one time log spanning the week (cut at `on` when closing early) and submit the card."""
+	card = frappe.get_doc("Job Card", card_name)
+	if card.docstatus != 0:
+		return
+	fill_week_log(card, on)
 	card.flags.ignore_permissions = True
 	card.submit()
-	_hand_on_survivors(card)
+
+
+def fill_log_on_submit(doc, method=None):
+	"""Job Card before_validate: an owner submitting a livestock week card by hand gets its log filled.
+
+	ERPNext computes the card's totals in `validate` and wants a time log on submit, so the log is
+	written here, up to now (or the week's end, if that came first).
+	"""
+	if doc._action == "submit" and cint(doc.get("livestock_week")) and not doc.get("time_logs"):
+		fill_week_log(doc, now_datetime())
+
+
+def hand_on_survivors(doc, method=None):
+	"""Job Card on_submit: a closed livestock week passes its survivors to the next week."""
+	if cint(doc.get("livestock_week")):
+		_hand_on_survivors(doc)
 
 
 def _hand_on_survivors(card) -> None:

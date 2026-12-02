@@ -39,7 +39,9 @@ doc_events = {
 	},
 	"Job Card": {
 		"before_insert": "frappe_livestock.livestock.week_cards.populate_card",
+		"before_validate": "frappe_livestock.livestock.week_cards.fill_log_on_submit",
 		"validate": "frappe_livestock.livestock.week_cards.validate_mortality",
+		"on_submit": "frappe_livestock.livestock.week_cards.hand_on_survivors",
 	},
 	"POS Invoice": {
 		"validate": "frappe_livestock.livestock.selling.stamp_project",
