@@ -380,3 +380,63 @@ a.lv-slot:focus-visible {
 .lv-batch-host {
 	padding: var(--padding-md) 0;
 }
+
+/* week-card checklist: one full-width tap target per task */
+.lv-checklist-host {
+	margin-bottom: var(--margin-lg);
+}
+.lv-checklist-title {
+	margin-bottom: var(--margin-sm);
+	color: var(--text-muted);
+	font-size: var(--text-sm);
+	font-weight: var(--weight-medium);
+}
+.lv-checklist {
+	display: flex;
+	flex-direction: column;
+	border: 1px solid var(--border-color);
+	border-radius: var(--border-radius-md);
+	background: var(--card-bg);
+	overflow: hidden;
+}
+.lv-task {
+	display: flex;
+	align-items: center;
+	gap: var(--margin-md);
+	min-height: 3.5rem;
+	margin: 0;
+	padding: var(--padding-sm) var(--padding-md);
+	border-top: 1px solid var(--border-color);
+	color: var(--text-color);
+	font-size: var(--text-base);
+	cursor: pointer;
+}
+.lv-task:first-child {
+	border-top: none;
+}
+.lv-task:hover {
+	background: var(--subtle-fg);
+}
+.lv-checklist .lv-task-check {
+	flex-shrink: 0;
+	width: 1.5rem;
+	height: 1.5rem;
+	margin: 0;
+}
+.lv-task-text {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.lv-task-done .lv-task-text > span:first-child {
+	color: var(--text-muted);
+	text-decoration: line-through;
+}
+.lv-task-note {
+	color: var(--text-muted);
+	font-size: var(--text-xs);
+}
+.lv-task-empty {
+	padding: var(--padding-md);
+}

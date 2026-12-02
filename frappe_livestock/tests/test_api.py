@@ -3,7 +3,8 @@ from erpnext.tests.utils import ERPNextTestSuite
 from frappe.tests.classes.context_managers import freeze_time
 
 from frappe_livestock.api import batch as batch_api
-from frappe_livestock.livestock import housing
+from frappe_livestock.livestock import housing, stage_change
+from frappe_livestock.livestock.week_cards import close_card, close_elapsed_cards
 from frappe_livestock.tests.factories import make_broiler_setup, receive_chicks, run_to_selling
 
 CODE = "T-BRL-2026-12-01"
@@ -64,6 +65,49 @@ class TestBatchApi(ERPNextTestSuite):
 		self.assertEqual(metrics["deaths"], 2)
 		self.assertEqual(metrics["alive"], 493)
 
+	def _manufacture(self, stage_item):
+		wo = frappe.db.get_value("Work Order", {"project": CODE, "production_item": stage_item}, "name")
+		return frappe.get_doc("Stock Entry", {"work_order": wo, "purpose": "Manufacture", "docstatus": 1})
+
+	def test_death_during_overdue_move_lands_on_last_week(self):
+		receive_chicks(500, "2026-12-01")
+		# day 30: week 4 (the stage's last) has ended, but the move to the grow house is not confirmed
+		with freeze_time("2026-12-30 12:00:00"):
+			close_elapsed_cards("2026-12-30")
+			self.assertEqual([self._card(w).docstatus for w in (1, 2, 3)], [1, 1, 1])
+			self.assertEqual(self._card(4).docstatus, 0)
+			batch_api.log_mortality(CODE, 2, "overdue", "2026-12-30")
+		rows = self._card(4).livestock_mortality
+		self.assertEqual([(str(r.date), r.qty) for r in rows], [("2026-12-30", 2)])
+		with freeze_time("2026-12-31 12:00:00"):
+			stage_change.confirm(CODE, "2026-12-31")
+		self.assertEqual(self._manufacture("T-Broiler Grower").process_loss_qty, 2)
+
+	def test_death_after_early_move_lands_on_next_stage_first_card(self):
+		receive_chicks(500, "2026-12-01")
+		with freeze_time("2026-12-16 12:00:00"):
+			stage_change.confirm(CODE, "2026-12-16")
+		with freeze_time("2026-12-17 12:00:00"):
+			batch_api.log_mortality(CODE, 1, None, "2026-12-17")
+			# a death from before the move belongs to the closed old stage
+			with self.assertRaisesRegex(frappe.ValidationError, "Week 3 is already closed"):
+				batch_api.log_mortality(CODE, 1, None, "2026-12-15")
+		rows = self._card(5).livestock_mortality
+		self.assertEqual([(str(r.date), r.qty) for r in rows], [("2026-12-17", 1)])
+		self.assertEqual(self._manufacture("T-Broiler Grower").process_loss_qty, 0)
+
+	def test_set_week_task_toggles_done(self):
+		receive_chicks(500, "2026-12-01")
+		card = self._card(1)
+		(row,) = card.livestock_week_tasks
+		batch_api.set_week_task(card.name, row.name, 1)
+		self.assertEqual(frappe.db.get_value("Livestock Week Task Row", row.name, "done"), 1)
+		batch_api.set_week_task(card.name, row.name, 0)
+		self.assertEqual(frappe.db.get_value("Livestock Week Task Row", row.name, "done"), 0)
+		self.assertIn("lv-task", batch_api.week_checklist(card.name)["html"])
+		close_card(card.name)
+		self.assertRaises(frappe.ValidationError, batch_api.set_week_task, card.name, row.name, 1)
+
 	def test_api_requires_role(self):
 		receive_chicks(500, "2026-12-01")
 		calls = (
@@ -71,6 +115,9 @@ class TestBatchApi(ERPNextTestSuite):
 			lambda: batch_api.housing_overview(),
 			lambda: batch_api.log_mortality(CODE, 1),
 			lambda: batch_api.active_batches(),
+			lambda: batch_api.set_week_task(
+				self._card(1).name, self._card(1).livestock_week_tasks[0].name, 1
+			),
 		)
 		website_user = "lv-website-user@example.com"
 		if not frappe.db.exists("User", website_user):

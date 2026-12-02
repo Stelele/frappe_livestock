@@ -191,3 +191,39 @@ def stage_changes_due_card(filters=None) -> dict:
 	"""Number Card: batches whose stage move is due and waiting for the owner's confirm."""
 	_require(UI_ROLES)
 	return {"value": len(stage_change.due_batches(today())), "fieldtype": "Int"}
+
+
+def _livestock_card(card: str, ptype: str):
+	_require(UI_ROLES)
+	if not frappe.has_permission("Job Card", ptype, card):
+		frappe.throw(_("Not permitted"), frappe.PermissionError)
+	doc = frappe.get_doc("Job Card", card)
+	if not doc.livestock_week:
+		frappe.throw(_("{0} is not a livestock week card").format(card))
+	return doc
+
+
+@frappe.whitelist()
+def week_checklist(card: str) -> dict:
+	"""The week card's tasks as a one-screen, big-target checklist."""
+	doc = _livestock_card(card, "read")
+	return {
+		"html": frappe.render_template(
+			"frappe_livestock/templates/livestock/week_tasks.html",
+			{"tasks": doc.livestock_week_tasks, "editable": doc.docstatus == 0},
+		)
+	}
+
+
+@frappe.whitelist(methods=["POST"])
+def set_week_task(card: str, row: str, done: int) -> int:
+	"""Tick or untick one task of an open week card; returns the stored flag."""
+	doc = _livestock_card(card, "write")
+	if doc.docstatus != 0:
+		frappe.throw(_("Week {0} is already closed").format(doc.livestock_week))
+	if not any(task.name == row for task in doc.livestock_week_tasks):
+		frappe.throw(_("Task {0} is not on {1}").format(row, card))
+	done = 1 if cint(done) else 0
+	# the card itself is not re-saved, so an open form keeps a valid timestamp
+	frappe.db.set_value("Livestock Week Task Row", row, "done", done, update_modified=False)
+	return done

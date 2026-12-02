@@ -124,12 +124,71 @@ def close_elapsed_cards(today: str) -> list[str]:
 	for row in frappe.get_all(
 		"Job Card",
 		filters={"docstatus": 0, "livestock_week": [">", 0]},
-		fields=["name", "project", "livestock_week"],
+		fields=["name", "project", "livestock_week", "work_order", "sequence_id"],
 		order_by="project, sequence_id",
 	):
-		if week_bounds(row.project, row.livestock_week)[1] < cutoff and _try_close(row.name):
+		if week_bounds(row.project, row.livestock_week)[1] >= cutoff or _awaits_move(row):
+			continue
+		if _try_close(row.name):
 			closed.append(row.name)
 	return closed
+
+
+def _awaits_move(card) -> bool:
+	"""A stage's last week card stays open until the owner confirms the move (stage_change closes it).
+
+	Deaths while a move is overdue still land on it, and so in the stage's loss.
+	"""
+	last = frappe.db.get_value(
+		"Job Card",
+		{"work_order": card.work_order, "docstatus": ["<", 2]},
+		"sequence_id",
+		order_by="sequence_id desc",
+	)
+	if cint(card.sequence_id) != cint(last):
+		return False
+	return frappe.db.get_value("Work Order", card.work_order, "production_item") == _current_stage_item(
+		card.project
+	)
+
+
+def _current_stage_item(project: str) -> str | None:
+	"""The stage item a Growing batch is producing now, or None once it is no longer growing."""
+	status, template, idx = frappe.db.get_value(
+		"Project", project, ["livestock_status", "livestock_template", "livestock_stage_idx"]
+	)
+	stages = frappe.get_cached_doc("Livestock Template", template).stages if template else []
+	if status == "Growing" and cint(idx) < len(stages):
+		return stages[cint(idx)].stage_item
+
+
+def _current_stage_start(project: str):
+	"""The date the batch entered its current stage: its last stage move, else its placement."""
+	moved = frappe.db.get_value(
+		"Stock Entry",
+		{"project": project, "purpose": "Manufacture", "docstatus": 1},
+		"posting_date",
+		order_by="posting_date desc",
+	)
+	return getdate(moved or frappe.db.get_value("Project", project, "livestock_placement_date"))
+
+
+def _earliest_open_card(project: str):
+	"""The current stage's first open week card (the overdue last week, or a new stage's first)."""
+	stage_item = _current_stage_item(project)
+	if not stage_item:
+		return None
+	work_order = frappe.db.get_value(
+		"Work Order", {"project": project, "production_item": stage_item, "docstatus": 1}
+	)
+	names = frappe.get_all(
+		"Job Card",
+		filters={"work_order": work_order, "docstatus": 0, "livestock_week": [">", 0]},
+		pluck="name",
+		order_by="livestock_week asc, sequence_id asc",
+		limit=1,
+	)
+	return frappe.get_doc("Job Card", names[0]) if names else None
 
 
 def _try_close(card_name: str) -> bool:
@@ -169,6 +228,19 @@ def log_death(project: str, qty: int, posting_date: str, reason: str | None = No
 	placement = getdate(frappe.db.get_value("Project", project, "livestock_placement_date"))
 	week = (getdate(posting_date) - placement).days // 7 + 1
 	card = _week_card(project, week) if week > 0 else None
+	if not (card and card.docstatus == 0):
+		# no open card for that week: a move is overdue (the stage's last card is still open) or came
+		# early (the new stage's first card is open): either holds deaths since the stage began
+		fallback = _earliest_open_card(project)
+		if (
+			fallback
+			and getdate(posting_date) >= _current_stage_start(project)
+			# a week this stage already closed keeps its deaths closed: no back-filling into later weeks
+			and not frappe.db.exists(
+				"Job Card", {"work_order": fallback.work_order, "livestock_week": week, "docstatus": 1}
+			)
+		):
+			card = fallback
 	if not card:
 		frappe.throw(_("Batch {0} has no week card for {1}").format(project, posting_date))
 	if card.docstatus != 0:

@@ -1,0 +1,14 @@
+<div class="lv-checklist">
+	{% for task in tasks %}
+	<label class="lv-task{{ ' lv-task-done' if task.done else '' }}">
+		<input type="checkbox" class="lv-task-check" data-lv-task="{{ task.name | e }}"
+			{{ 'checked' if task.done else '' }} {{ '' if editable else 'disabled' }}>
+		<span class="lv-task-text">
+			<span>{{ task.task | e }}</span>
+			{% if task.note %}<span class="lv-task-note">{{ task.note | e }}</span>{% endif %}
+		</span>
+	</label>
+	{% else %}
+	<div class="lv-task-empty text-muted">{{ _("No tasks this week") }}</div>
+	{% endfor %}
+</div>
