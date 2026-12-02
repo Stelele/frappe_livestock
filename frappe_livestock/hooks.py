@@ -43,6 +43,7 @@ doc_events = {
 		"validate": "frappe_livestock.livestock.week_cards.validate_mortality",
 		"on_submit": "frappe_livestock.livestock.week_cards.hand_on_survivors",
 	},
+	"Stock Entry": {"before_cancel": "frappe_livestock.livestock.stage_change.refuse_stage_cancel"},
 	"POS Invoice": {
 		"validate": "frappe_livestock.livestock.selling.stamp_project",
 		"on_submit": "frappe_livestock.livestock.selling.check_sell_out",

@@ -100,15 +100,23 @@ def _pick_fifo(doc, row, used: dict) -> bool:
 def stamp_project(doc, method=None):
 	"""validate on POS Invoice / Sales Invoice: each livestock-batch row takes its batch's Project.
 
-	A final-stage row without a batch is first given one, oldest batch first (FIFO).
+	A final-stage row without a batch is first given one, oldest batch first (FIFO), but only when the
+	invoice moves stock (a POS Invoice, or a Sales Invoice with Update Stock).
 	"""
 	rows = list(doc.get("items") or [])
+	picks = doc.doctype == "POS Invoice" or cint(doc.get("update_stock"))
 	used, final_items, changed = {}, None, False
 	for row in rows:
 		if row.get("batch_no"):
 			used[row.batch_no] = used.get(row.batch_no, 0) + flt(row.get("stock_qty") or row.get("qty"))
 	for row in rows:
-		if not _row_batch(row) and row.get("item_code") and row.get("warehouse") and flt(row.get("qty")) > 0:
+		if (
+			picks
+			and not _row_batch(row)
+			and row.get("item_code")
+			and row.get("warehouse")
+			and flt(row.get("qty")) > 0
+		):
 			if final_items is None:
 				final_items = _final_items()
 			if row.item_code in final_items:

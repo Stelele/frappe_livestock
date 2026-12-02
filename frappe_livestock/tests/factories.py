@@ -291,6 +291,7 @@ def clear_demo_batch() -> None:
 		for name in names:
 			doc = frappe.get_doc(doctype, name)
 			doc.flags.ignore_permissions = True
+			doc.flags.livestock_allow_cancel = True  # the demo's stage moves are undone on purpose
 			doc.cancel()
 
 	for project in DEMO_BATCHES:
