@@ -138,6 +138,44 @@ class TestBatchApi(ERPNextTestSuite):
 			finally:
 				frappe.set_user("Administrator")
 
+	def test_api_respects_project_user_permission(self):
+		receive_chicks(500, "2026-12-01")
+		other = frappe.db.get_value("Project", {"project_name": "T-Other Farm"})
+		if not other:
+			other = (
+				frappe.get_doc(
+					{"doctype": "Project", "project_name": "T-Other Farm", "company": self.setup["company"]}
+				)
+				.insert(ignore_permissions=True)
+				.name
+			)
+		user = "lv-restricted@example.com"
+		if not frappe.db.exists("User", user):
+			frappe.get_doc(
+				{"doctype": "User", "email": user, "first_name": "Restricted", "send_welcome_email": 0}
+			).insert(ignore_permissions=True)
+		frappe.get_doc("User", user).add_roles(
+			"Manufacturing User", "Stock User", "Stock Manager", "Projects User"
+		)
+		frappe.get_doc(
+			{"doctype": "User Permission", "user": user, "allow": "Project", "for_value": other}
+		).insert(ignore_permissions=True)
+		card = self._card(1)
+		calls = (
+			lambda: batch_api.batch_overview(CODE),
+			lambda: batch_api.log_mortality(CODE, 1),
+			lambda: batch_api.confirm_stage_change(CODE, "2026-12-01"),
+			lambda: batch_api.week_checklist(card.name),
+			lambda: batch_api.set_week_task(card.name, card.livestock_week_tasks[0].name, 1),
+		)
+		frappe.set_user(user)
+		try:
+			for call in calls:
+				self.assertRaises(frappe.PermissionError, call)
+		finally:
+			frappe.set_user("Administrator")
+		self.assertFalse(frappe.db.exists("Stock Entry", {"project": CODE}))
+
 	def test_batch_overview_has_weeks(self):
 		receive_chicks(500, "2026-12-01")
 		with freeze_time("2026-12-03 12:00:00"):

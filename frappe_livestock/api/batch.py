@@ -19,6 +19,11 @@ def _require(roles: set[str]) -> None:
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
 
 
+def _require_project(project: str, ptype: str) -> None:
+	"""Per-batch permission: User Permissions and sharing on the Project apply here too."""
+	frappe.has_permission("Project", ptype, project, throw=True)
+
+
 def _company() -> str:
 	return frappe.db.get_single_value("Livestock Settings", "company") or erpnext.get_default_company()
 
@@ -63,6 +68,7 @@ def confirm_stage_change(project: str, posting_date: str, slot: str | None = Non
 	"""The owner's one-tap confirm of a batch's physical move to its next stage."""
 	if not STAGE_CHANGE_ROLES.intersection(frappe.get_roles()):
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
+	_require_project(project, "write")
 	return stage_change.confirm(project, posting_date, slot or None)
 
 
@@ -70,6 +76,7 @@ def confirm_stage_change(project: str, posting_date: str, slot: str | None = Non
 def log_mortality(project: str, qty: int, reason: str | None = None, posting_date: str | None = None) -> dict:
 	"""Record deaths: on the week card while Growing, as a Material Issue while Selling."""
 	_require(UI_ROLES)
+	_require_project(project, "write")
 	qty = cint(qty)
 	posting_date = str(getdate(posting_date or today()))
 	if qty <= 0:
@@ -100,6 +107,7 @@ def _label(warehouse: str | None) -> str | None:
 def batch_overview(project: str) -> dict:
 	"""Batch metrics plus one row per template week, the due move (if any) and their rendered views."""
 	_require(UI_ROLES)
+	_require_project(project, "read")
 	on = today()
 	metrics = batch_metrics(project, on)
 	weeks = week_cards.week_summaries(project, on, _template_weeks(metrics["template"]))
@@ -200,6 +208,7 @@ def _livestock_card(card: str, ptype: str):
 	doc = frappe.get_doc("Job Card", card)
 	if not doc.livestock_week:
 		frappe.throw(_("{0} is not a livestock week card").format(card))
+	_require_project(doc.project, ptype)
 	return doc
 
 
