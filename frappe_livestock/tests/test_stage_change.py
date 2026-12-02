@@ -311,3 +311,10 @@ class TestStageChange(ERPNextTestSuite):
 		)
 		self.assertEqual(self._feed_in(self.brooder), 0)
 		self.assertEqual(self._feed_in(grow), 5)
+
+	def test_stage_manufacture_entry_cannot_be_cancelled(self):
+		receive_chicks(500, "2026-12-01")
+		entry = frappe.get_doc("Stock Entry", self._confirm("2026-12-29"))
+		with self.assertRaisesRegex(frappe.ValidationError, "Stage moves can't be undone by cancelling"):
+			entry.cancel()
+		self.assertEqual(frappe.db.get_value("Stock Entry", entry.name, "docstatus"), 1)

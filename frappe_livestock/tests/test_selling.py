@@ -8,6 +8,7 @@ from frappe.tests.classes.context_managers import freeze_time
 from frappe.utils import flt
 
 from frappe_livestock.livestock import housing, selling
+from frappe_livestock.livestock.scheduler import daily
 from frappe_livestock.tests.factories import _item, make_broiler_setup, run_to_selling
 
 CODE = "T-BRL-2026-12-01"
@@ -241,3 +242,44 @@ class TestSelling(ERPNextTestSuite):
 		self.assertEqual(flt(get_batch_qty(batch_no=batch_no, warehouse=self.shop)), 0)
 		self.assertEqual(selling.selling_input_balance(CODE), [])
 		self.assertEqual(frappe.db.get_value("Project", CODE, "livestock_status"), "Completed")
+
+	def test_selling_mortality_issue_can_be_cancelled(self):
+		with freeze_time(f"{SALE_DAY} 12:00:00"):
+			name = selling.log_selling_mortality(CODE, 2, SALE_DAY, "found dead")
+			entry = frappe.get_doc("Stock Entry", name)
+			entry.cancel()
+		self.assertEqual(frappe.db.get_value("Stock Entry", name, "docstatus"), 2)
+		self.assertEqual(self._birds(CODE), 495)
+
+	def test_daily_retries_failed_sell_out(self):
+		self._buy_feed(CODE, 5, "2027-01-20")
+		with patch.object(selling, "_issue", side_effect=frappe.ValidationError("boom")):
+			self._sell([(f"{CODE}-S2", 495)])
+		self.assertEqual(frappe.db.get_value("Project", CODE, "livestock_status"), "Selling")
+
+		with freeze_time("2027-01-23 12:00:00"):
+			daily("2027-01-23")
+
+		self.assertEqual(frappe.db.get_value("Project", CODE, "livestock_status"), "Completed")
+		self.assertEqual(selling.selling_input_balance(CODE), [])
+
+	def test_daily_leaves_batch_with_birds_selling(self):
+		with freeze_time("2027-01-23 12:00:00"):
+			daily("2027-01-23")
+		self.assertEqual(frappe.db.get_value("Project", CODE, "livestock_status"), "Selling")
+
+	def test_non_stock_invoice_gets_no_fifo_pick(self):
+		with freeze_time(f"{SALE_DAY} 12:00:00"):
+			si = create_sales_invoice(
+				company=self.setup["company"],
+				item_code="T-Broiler",
+				qty=10,
+				warehouse=self.shop,
+				update_stock=0,
+				posting_date=SALE_DAY,
+				do_not_save=True,
+			)
+			si.insert(ignore_permissions=True)
+		self.assertEqual(len(si.items), 1)
+		self.assertFalse(si.items[0].batch_no)
+		self.assertFalse(si.items[0].project)

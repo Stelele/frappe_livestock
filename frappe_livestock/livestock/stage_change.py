@@ -280,6 +280,18 @@ def _start_next_stage(project, next_stage, tpl, slot, alive) -> None:
 	wo.submit()
 
 
+def refuse_stage_cancel(doc, method=None):
+	"""Stock Entry before_cancel: a booked stage move is final (the Project's stage and slot moved on).
+
+	Sell-out and selling-mortality Material Issues are ordinary entries and may still be cancelled.
+	"""
+	if doc.purpose != "Manufacture" or not doc.work_order or doc.flags.livestock_allow_cancel:
+		return
+	project = frappe.db.get_value("Work Order", doc.work_order, "project")
+	if project and frappe.db.get_value("Project", project, "livestock_template"):
+		frappe.throw(_("Stage moves can't be undone by cancelling; contact your administrator."))
+
+
 def move_preview(project: str, today: str) -> dict | None:
 	"""What confirming the batch's due move would book, or None when no move is due.
 
