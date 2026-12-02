@@ -267,3 +267,47 @@ class TestStageChange(ERPNextTestSuite):
 		self._confirm("2026-12-29")
 		self.assertEqual(frappe.db.get_value("Project", CODE, "livestock_stage_idx"), 1)
 		self.assertEqual(frappe.db.get_value("Work Order", self._wo("T-Broiler"), "docstatus"), 1)
+
+	def _buy_feed(self, qty, on):
+		with freeze_time(f"{on} 09:00:00"):
+			receipt = frappe.get_doc(
+				{
+					"doctype": "Purchase Receipt",
+					"company": self.setup["company"],
+					"supplier": self.setup["supplier"],
+					"posting_date": on,
+					"set_posting_time": 1,
+					"items": [{"item_code": "T-Feed", "qty": qty, "rate": 20, "project": CODE}],
+				}
+			)
+			receipt.insert(ignore_permissions=True)
+			receipt.submit()
+
+	def _feed_in(self, warehouse):
+		return flt(frappe.db.get_value("Bin", {"item_code": "T-Feed", "warehouse": warehouse}, "actual_qty"))
+
+	def test_backdated_confirm_moves_later_feed_to_new_slot(self):
+		receive_chicks(500, "2026-12-01")
+		self._buy_feed(10, "2026-12-20")
+		# feed bought on day 30 for the grow house, before the owner records the day-29 move
+		self._buy_feed(5, "2026-12-30")
+		grow = self.setup["grow_slots"][0]
+		with freeze_time("2026-12-30 12:00:00"):
+			name = stage_change.confirm(CODE, "2026-12-29", grow)
+
+		entry = frappe.get_doc("Stock Entry", name)
+		self.assertEqual(
+			[(r.qty, r.s_warehouse) for r in entry.items if r.item_code == "T-Feed"], [(10, self.brooder)]
+		)
+		(transfer,) = frappe.get_all(
+			"Stock Entry",
+			filters={"project": CODE, "purpose": "Material Transfer", "docstatus": 1},
+			pluck="name",
+		)
+		transfer = frappe.get_doc("Stock Entry", transfer)
+		self.assertEqual(
+			[(r.item_code, r.qty, r.s_warehouse, r.t_warehouse, r.project) for r in transfer.items],
+			[("T-Feed", 5, self.brooder, grow, CODE)],
+		)
+		self.assertEqual(self._feed_in(self.brooder), 0)
+		self.assertEqual(self._feed_in(grow), 5)
