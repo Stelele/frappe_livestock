@@ -41,6 +41,10 @@ def validate_stages(template_doc) -> None:
 				_("Row {0}: stage item {1} must be batch tracked").format(stage.idx, stage.stage_item)
 			)
 		previous = stage
+	covered = {w for s in template_doc.stages for w in range(s.start_week, s.end_week + 1)}
+	for row in template_doc.week_tasks:
+		if row.week not in covered:
+			frappe.throw(_("Week task row {0}: week {1} is not inside any stage").format(row.idx, row.week))
 
 
 def ensure_workstation_type() -> str:
