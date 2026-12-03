@@ -13,11 +13,12 @@
    "fieldtype": "Data",
    "in_list_view": 1,
    "label": "Role Name",
-   "reqd": 1
+   "reqd": 1,
+   "unique": 1
   }
  ],
  "links": [],
- "modified": "2026-12-01 00:00:00",
+ "modified": "2026-12-03 00:00:00",
  "modified_by": "Administrator",
  "module": "Frappe Livestock",
  "name": "Livestock House Role",

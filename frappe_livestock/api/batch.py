@@ -286,6 +286,9 @@ def set_week_task(card: str, row: str, done: int) -> int:
 	if not any(task.name == row for task in doc.livestock_week_tasks):
 		frappe.throw(_("Task {0} is not on {1}").format(row, card))
 	done = 1 if cint(done) else 0
+	# re-check under a row lock: the daily close may have submitted the card since it was read
+	if frappe.db.get_value("Job Card", card, "docstatus", for_update=True) != 0:
+		frappe.throw(_("Week {0} is already closed").format(doc.livestock_week))
 	# the card itself is not re-saved, so an open form keeps a valid timestamp
 	frappe.db.set_value("Livestock Week Task Row", row, "done", done, update_modified=False)
 	return done

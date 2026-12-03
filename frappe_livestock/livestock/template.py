@@ -87,7 +87,7 @@ def _bom_signature(bom):
 	)
 
 
-def _company() -> str:
+def _company() -> str | None:
 	"""The livestock company, never the saving user's own default."""
 	return (
 		frappe.db.get_single_value("Livestock Settings", "company")
@@ -97,12 +97,15 @@ def _company() -> str:
 
 
 def _make_bom(stage, template_doc):
+	company = _company()
+	if not company:
+		frappe.throw(_("Set the company in Livestock Settings before saving a livestock template"))
 	bom = frappe.get_doc(
 		{
 			"doctype": "BOM",
 			"item": stage.stage_item,
 			"quantity": 1,
-			"company": _company(),
+			"company": company,
 			"with_operations": 1,
 			"is_active": 1,
 			"is_default": 1,

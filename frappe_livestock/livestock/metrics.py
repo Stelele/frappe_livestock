@@ -67,8 +67,9 @@ def _sales(project: str, final_item: str) -> tuple[float, float]:
 def _cost(project: str) -> float:
 	"""Submitted Purchase Invoice rows plus the not-yet-invoiced part of Purchase Receipt rows.
 
-	A receipt row is invoiced when a submitted Purchase Invoice row points at it (pr_detail); the
-	billed qty of those rows is deducted pro rata, so a receipt later invoiced is counted once.
+	A receipt row is invoiced by Purchase Invoice rows raised from it (pr_detail), or from the order
+	line it came from (po_detail, shared across that line's receipt rows by received qty); the billed
+	qty is deducted pro rata, so a receipt later invoiced is counted once.
 	"""
 	invoiced = frappe.db.sql(
 		"""
@@ -82,22 +83,40 @@ def _cost(project: str) -> float:
 		"""
 		select coalesce(sum(
 			r.base_net_amount * case when r.qty = 0 then 1
-				else greatest(1 - coalesce(b.billed_qty, 0) / r.qty, 0) end
+				else greatest(
+					1 - coalesce(b.billed_qty, 0) / r.qty - coalesce(o.billed_qty / nullif(o.received_qty, 0), 0),
+					0
+				) end
 		), 0)
 		from `tabPurchase Receipt Item` r
 		join `tabPurchase Receipt` p on p.name = r.parent
 		left join (
-			-- an invoice row bills a receipt row through its receipt link, or (raised from the order)
-			-- through the order line the receipt row came from
-			select coalesce(nullif(pi.pr_detail, ''), rr.name) as receipt_row, sum(pi.qty) as billed_qty
+			-- invoice rows raised from the receipt bill that receipt row
+			select pi.pr_detail as receipt_row, sum(pi.qty) as billed_qty
 			from `tabPurchase Invoice Item` pi
 			join `tabPurchase Invoice` pinv on pinv.name = pi.parent
-			left join `tabPurchase Receipt Item` rr
-				on (pi.pr_detail is null or pi.pr_detail = '')
-				and rr.purchase_order_item = pi.po_detail and rr.docstatus = 1
-			where pinv.docstatus = 1
-			group by receipt_row
+			where pinv.docstatus = 1 and nullif(pi.pr_detail, '') is not null
+			group by pi.pr_detail
 		) b on b.receipt_row = r.name
+		left join (
+			-- invoice rows raised from the order bill the order line, shared by its receipt rows
+			-- in proportion to what each received
+			select billed.po_detail, billed.billed_qty, received.received_qty
+			from (
+				select pi.po_detail, sum(pi.qty) as billed_qty
+				from `tabPurchase Invoice Item` pi
+				join `tabPurchase Invoice` pinv on pinv.name = pi.parent
+				where pinv.docstatus = 1 and nullif(pi.pr_detail, '') is null
+					and nullif(pi.po_detail, '') is not null
+				group by pi.po_detail
+			) billed
+			join (
+				select purchase_order_item, sum(qty) as received_qty
+				from `tabPurchase Receipt Item`
+				where docstatus = 1 and nullif(purchase_order_item, '') is not null
+				group by purchase_order_item
+			) received on received.purchase_order_item = billed.po_detail
+		) o on o.po_detail = r.purchase_order_item
 		where p.docstatus = 1 and r.project = %s
 		""",
 		project,

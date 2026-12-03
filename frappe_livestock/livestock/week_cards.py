@@ -259,7 +259,10 @@ def log_death(project: str, qty: int, posting_date: str, reason: str | None = No
 	Elapsed weeks are closed first: ERPNext refuses to save week N+1's card while week N is open.
 	"""
 	close_elapsed_cards(frappe.utils.today(), project)
-	placement = getdate(frappe.db.get_value("Project", project, "livestock_placement_date"))
+	placement = frappe.db.get_value("Project", project, "livestock_placement_date")
+	if not placement:
+		frappe.throw(_("Batch {0} has no placement date").format(project))
+	placement = getdate(placement)
 	week = (getdate(posting_date) - placement).days // 7 + 1
 	card = _week_card(project, week) if week > 0 else None
 	if not (card and card.docstatus == 0):
