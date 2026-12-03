@@ -12,6 +12,8 @@ def week_operation_name(template: str, week: int) -> str:
 def validate_stages(template_doc) -> None:
 	if not template_doc.stages:
 		frappe.throw(_("A livestock template needs at least one stage"))
+	if not template_doc.stocking_item:
+		frappe.throw(_("Set the stocking item the batch starts from"))
 	if not frappe.db.get_value("Item", template_doc.stocking_item, "has_batch_no"):
 		frappe.throw(
 			_("Stocking item {0} must be batch tracked (tick Has Batch No on the Item)").format(

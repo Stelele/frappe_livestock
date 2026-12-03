@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 
 import frappe
 from frappe import _
-from frappe.utils import cint, get_datetime, getdate, now_datetime
+from frappe.utils import cint, flt, get_datetime, getdate, now_datetime
 
 WEEK_SUFFIX = re.compile(r" W(\d+)$")
 
@@ -70,7 +70,8 @@ def _birds_in(card) -> float:
 	if not (card.sequence_id and previous):
 		return card.for_quantity
 	last = previous[0].sequence_id
-	return min(row.completed_qty for row in previous if row.sequence_id == last)
+	# an earlier week still open has no completed qty yet: count it as nothing completed
+	return min(flt(row.completed_qty) for row in previous if row.sequence_id == last)
 
 
 def fill_week_log(card, on: datetime | None = None) -> None:
