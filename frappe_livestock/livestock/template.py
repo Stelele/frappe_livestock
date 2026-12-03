@@ -20,9 +20,13 @@ def validate_stages(template_doc) -> None:
 		)
 	previous = None
 	for stage in template_doc.stages:
+		if stage.start_week < 1:
+			frappe.throw(_("Row {0}: start week must be 1 or more").format(stage.idx))
 		if stage.end_week < stage.start_week:
 			frappe.throw(_("Row {0}: end week cannot be before start week").format(stage.idx))
 		if previous is None:
+			if stage.start_week != 1:
+				frappe.throw(_("Row {0}: the first stage must start in week 1").format(stage.idx))
 			if stage.from_item != template_doc.stocking_item:
 				frappe.throw(_("Row {0}: first stage must start from the stocking item").format(stage.idx))
 		else:

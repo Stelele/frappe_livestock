@@ -4,6 +4,28 @@ from frappe.utils import add_days, cint, getdate, nowdate
 from frappe_livestock.livestock import stage_change
 
 ROLE = "Manufacturing User"
+DEFAULT_REMINDER_DAYS = 3
+
+
+def _stored_reminder_days() -> str | None:
+	"""The saved value, or None when never saved (an Int single reads as 0 either way)."""
+	return frappe.db.get_value(
+		"Singles",
+		{"doctype": "Livestock Settings", "field": "stage_reminder_days"},
+		"value",
+		order_by=None,
+	)
+
+
+def reminder_days_setting() -> int:
+	"""Days after the due date that a reminder turns 'Overdue': 3 unless saved (0 stays 0)."""
+	stored = _stored_reminder_days()
+	return DEFAULT_REMINDER_DAYS if stored in (None, "") else cint(stored)
+
+
+def seed_reminder_days() -> None:
+	if _stored_reminder_days() in (None, ""):
+		frappe.db.set_single_value("Livestock Settings", "stage_reminder_days", DEFAULT_REMINDER_DAYS)
 
 
 def notify_due(today: str) -> list[str]:
@@ -11,7 +33,7 @@ def notify_due(today: str) -> list[str]:
 
 	Only notifies: moving a batch stays with `stage_change.confirm`.
 	"""
-	reminder_days = cint(frappe.db.get_single_value("Livestock Settings", "stage_reminder_days"))
+	reminder_days = reminder_days_setting()
 	recipients = _recipients()
 	created = []
 	for due in stage_change.due_batches(today):

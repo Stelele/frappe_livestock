@@ -302,3 +302,18 @@ class TestBatchApi(ERPNextTestSuite):
 		self.assertEqual(frappe.db.get_value("Job Card", self._card(1).name, "docstatus"), 1)
 		other = frappe.db.get_value("Job Card", {"project": f"{CODE}-2", "livestock_week": 1}, "docstatus")
 		self.assertEqual(other, 0)
+
+	def test_manufacturing_manager_may_open_the_batch_view(self):
+		receive_chicks(500, "2026-12-01")
+		user = "lv-mfg-manager@example.com"
+		if not frappe.db.exists("User", user):
+			frappe.get_doc(
+				{"doctype": "User", "email": user, "first_name": "Mfg", "send_welcome_email": 0}
+			).insert(ignore_permissions=True)
+		frappe.get_doc("User", user).add_roles("Manufacturing Manager", "Projects User")
+		frappe.set_user(user)
+		try:
+			self.assertEqual(batch_api.batch_overview(CODE)["code"], CODE)
+			self.assertTrue(batch_api.housing_overview()["houses"])
+		finally:
+			frappe.set_user("Administrator")

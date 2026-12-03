@@ -105,6 +105,12 @@ class TestTemplateSync(ERPNextTestSuite):
 		with self.assertRaisesRegex(frappe.ValidationError, f"Stocking item {item} must be batch tracked"):
 			doc.insert(ignore_permissions=True)
 
+	def test_first_stage_must_start_in_week_one(self):
+		doc = self._new_template()
+		doc.stages[0].start_week = 2
+		with self.assertRaisesRegex(frappe.ValidationError, "must start in week 1"):
+			doc.insert(ignore_permissions=True)
+
 	def test_stage_end_week_before_start_rejected(self):
 		doc = self._new_template()
 		doc.stages[0].end_week = 0

@@ -325,3 +325,23 @@ class TestStageChange(ERPNextTestSuite):
 		with self.assertRaises(frappe.ValidationError) as ctx:
 			self._confirm("2026-12-29")
 		self.assertIn("does not have", str(ctx.exception))
+
+	def test_future_posting_date_is_refused(self):
+		receive_chicks(500, "2026-12-01")
+		with freeze_time("2026-12-29 12:00:00"):
+			with self.assertRaisesRegex(frappe.ValidationError, "future date"):
+				stage_change.confirm(CODE, "2026-12-30")
+		self.assertEqual(frappe.db.get_value("Project", CODE, "livestock_stage_idx"), 0)
+		self.assertFalse(frappe.db.exists("Stock Entry", {"work_order": self._wo("T-Broiler Grower")}))
+
+	def test_confirm_with_no_survivors_is_refused_and_rolls_back(self):
+		receive_chicks(500, "2026-12-01")
+		self._log_deaths(1, 500, "2026-12-03")
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			self._confirm("2026-12-29")
+		self.assertIn("No birds are alive", str(ctx.exception))
+		self.assertEqual(frappe.db.get_value("Project", CODE, "livestock_stage_idx"), 0)
+		self.assertFalse(
+			frappe.db.exists("Stock Entry", {"work_order": self._wo("T-Broiler Grower"), "docstatus": 1})
+		)
+		self.assertEqual(frappe.db.get_value("Work Order", self._wo("T-Broiler"), "docstatus"), 0)

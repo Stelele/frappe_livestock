@@ -134,8 +134,51 @@ def make_broiler_setup() -> dict:
 	}
 
 
-def receive_chicks(qty: int, posting_date: str, rate: float = 1.0) -> str:
-	"""Submit a Purchase Receipt of the broiler template's stocking item; returns its name."""
+def make_three_stage_setup() -> dict:
+	"""The broiler setup plus a three-stage template of its own (weeks 1-2, 3-4, 5-6)."""
+	setup = make_broiler_setup()
+	for name in ("T-Tri Chick", "T-Tri Starter", "T-Tri Grower", "T-Tri Bird"):
+		_item(name, has_batch_no=1)
+	template = "T-Tri"
+	if not frappe.db.exists("Livestock Template", template):
+		frappe.get_doc(
+			{
+				"doctype": "Livestock Template",
+				"template_name": template,
+				"batch_prefix": "T-TRI",
+				"stocking_item": "T-Tri Chick",
+				"selling_warehouse": setup["selling_warehouse"],
+				"input_item_groups": [{"item_group": "T-Feed Group"}],
+				"stages": [
+					{
+						"stage_item": "T-Tri Starter",
+						"from_item": "T-Tri Chick",
+						"start_week": 1,
+						"end_week": 2,
+						"house_role": "T-Brooder",
+					},
+					{
+						"stage_item": "T-Tri Grower",
+						"from_item": "T-Tri Starter",
+						"start_week": 3,
+						"end_week": 4,
+						"house_role": "T-Grow House",
+					},
+					{
+						"stage_item": "T-Tri Bird",
+						"from_item": "T-Tri Grower",
+						"start_week": 5,
+						"end_week": 6,
+						"house_role": "T-Brooder",
+					},
+				],
+			}
+		).insert(ignore_permissions=True)
+	return {**setup, "template": template}
+
+
+def receive_chicks(qty: int, posting_date: str, rate: float = 1.0, item_code: str = "T-Day-Old Chick") -> str:
+	"""Submit a Purchase Receipt of a template's stocking item (the broiler's by default); returns its name."""
 	setup = make_broiler_setup()
 	doc = frappe.get_doc(
 		{
@@ -144,7 +187,7 @@ def receive_chicks(qty: int, posting_date: str, rate: float = 1.0) -> str:
 			"supplier": setup["supplier"],
 			"posting_date": posting_date,
 			"set_posting_time": 1,
-			"items": [{"item_code": "T-Day-Old Chick", "qty": qty, "rate": rate}],
+			"items": [{"item_code": item_code, "qty": qty, "rate": rate}],
 		}
 	)
 	doc.insert(ignore_permissions=True)
@@ -158,7 +201,9 @@ def run_to_selling(qty: int, placement_date: str, grow_on: str, sell_on: str) ->
 	The confirms run with time frozen at their dates (ERPNext rejects future posting dates).
 	"""
 	receipt = receive_chicks(qty, placement_date)
-	code = frappe.db.get_value("Purchase Receipt Item", {"parent": receipt}, "project")
+	code = frappe.db.get_value(
+		"Purchase Receipt Item", {"parent": receipt, "item_code": "T-Day-Old Chick"}, "project"
+	)
 	for on in (grow_on, sell_on):
 		with freeze_time(f"{on} 12:00:00"):
 			stage_change.confirm(code, on)

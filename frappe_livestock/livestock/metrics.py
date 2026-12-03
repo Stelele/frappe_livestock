@@ -5,6 +5,7 @@ from purchase rows tagged with the Project.
 """
 
 import frappe
+from frappe import _
 from frappe.utils import cint, date_diff, flt, getdate, today
 
 from frappe_livestock.livestock.purchases import current_location
@@ -113,7 +114,7 @@ def batch_metrics(project: str, as_of: str | None = None) -> dict:
 		as_dict=True,
 	)
 	if not batch:
-		frappe.throw(frappe._("Batch {0} not found").format(project))
+		frappe.throw(_("Batch {0} not found").format(project))
 	tpl = frappe.get_cached_doc("Livestock Template", batch.livestock_template)
 	final_item = _final_item(tpl)
 	placed = cint(batch.livestock_placed_qty)

@@ -81,3 +81,16 @@ class TestScheduler(ERPNextTestSuite):
 			# the same day the reminder window passes: the subject changes, the nudge must not repeat
 			reminders.notify_due("2026-12-31")
 		self.assertEqual(len(self._logs()), len(users))
+
+	def test_unset_reminder_days_default_to_three(self):
+		receive_chicks(500, "2026-12-01")
+		frappe.db.delete("Singles", {"doctype": "Livestock Settings", "field": "stage_reminder_days"})
+		frappe.clear_document_cache("Livestock Settings", "Livestock Settings")
+		with freeze_time("2026-12-30 12:00:00"):
+			reminders.notify_due("2026-12-30")  # 2 days past due: not yet overdue
+		self.assertTrue(self._logs())
+		self.assertTrue(all(not r.subject.startswith("Overdue: ") for r in self._logs()))
+		frappe.db.delete("Notification Log", {"document_type": "Project", "document_name": CODE})
+		with freeze_time("2026-12-31 12:00:00"):
+			reminders.notify_due("2026-12-31")
+		self.assertTrue(all(r.subject.startswith("Overdue: ") for r in self._logs()))
