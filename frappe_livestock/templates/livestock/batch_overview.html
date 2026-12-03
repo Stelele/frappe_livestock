@@ -42,7 +42,7 @@
 			<div class="lv-stat-sub">{{ _("of {0} placed").format(count(m.placed)) | e }}</div>
 		</div>
 		<div class="lv-stat">
-			<div class="lv-stat-label">{{ _("Deaths") }}</div>
+			<div class="lv-stat-label">{{ _("Deaths") | e }}</div>
 			<div class="lv-stat-value">{{ count(m.deaths) | e }}</div>
 			<div class="lv-stat-sub">
 				{% if m.placed %}{{ "%.1f" | format(m.deaths * 100.0 / m.placed) | e }}%{% endif %}

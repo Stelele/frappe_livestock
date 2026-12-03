@@ -9,6 +9,6 @@
 		</span>
 	</label>
 	{% else %}
-	<div class="lv-task-empty text-muted">{{ _("No tasks this week") }}</div>
+	<div class="lv-task-empty text-muted">{{ _("No tasks this week") | e }}</div>
 	{% endfor %}
 </div>

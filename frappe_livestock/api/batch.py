@@ -91,6 +91,8 @@ def log_mortality(project: str, qty: int, reason: str | None = None, posting_dat
 	"""Record deaths: on the week card while Growing, as a Material Issue while Selling."""
 	_require(UI_ROLES)
 	_require_project(project, "write")
+	if flt(qty) != cint(qty):
+		frappe.throw(_("Deaths must be a whole number"))
 	qty = cint(qty)
 	posting_date = str(getdate(posting_date or today()))
 	if qty <= 0:
