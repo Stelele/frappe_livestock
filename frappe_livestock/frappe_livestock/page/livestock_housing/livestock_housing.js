@@ -12,6 +12,7 @@ frappe.pages["livestock-housing"].on_page_load = (wrapper) => {
 			const overview = await frappe.xcall("frappe_livestock.api.batch.housing_overview");
 			body.html(overview.html);
 		} catch (error) {
+			console.error(error);
 			body.empty();
 			frappe.show_alert({ message: __("Could not load housing."), indicator: "red" });
 		}

@@ -132,7 +132,7 @@ a.lv-week:hover,
 a.lv-week:focus-visible {
 	color: var(--text-color);
 	text-decoration: none;
-	background: var(--subtle-fg);
+	background: var(--control-bg);
 }
 .lv-week-current {
 	box-shadow: inset 3px 0 0 var(--ink-gray-8);

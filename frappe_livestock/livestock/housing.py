@@ -1,4 +1,5 @@
 import frappe
+from frappe import _
 from frappe.utils import date_diff, today
 
 from frappe_livestock.livestock.template import ensure_workstation_type
@@ -43,7 +44,7 @@ def free_slot(role: str, company: str, lock: bool = False) -> str | None:
 def pick_free_slot(role: str, company: str, lock: bool = False) -> str:
 	slot = free_slot(role, company, lock)
 	if not slot:
-		frappe.throw(f"No free slot in house role {role}", frappe.ValidationError)
+		frappe.throw(_("No free slot in house role {0}").format(role), frappe.ValidationError)
 	return slot
 
 

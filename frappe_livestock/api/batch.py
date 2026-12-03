@@ -8,7 +8,7 @@ from frappe_livestock.livestock.metrics import batch_metrics
 
 ROLES = {"Purchase User", "Purchase Manager", "Stock User", "Manufacturing User", "System Manager"}
 STAGE_CHANGE_ROLES = {"Manufacturing User", "Stock Manager", "System Manager"}
-UI_ROLES = {"Manufacturing User", "Stock User", "System Manager"}
+UI_ROLES = {"Manufacturing User", "Manufacturing Manager", "Stock User", "System Manager"}
 
 STATUS_COLOURS = {"Growing": "blue", "Selling": "green", "Completed": "gray", "Cancelled": "red"}
 WEEK_COLOURS = {"Open": "orange", "Closed": "green", "Upcoming": "gray"}
@@ -106,6 +106,11 @@ def _count(value) -> str:
 	return f"{flt(value):,.0f}"
 
 
+def _progress(done, total) -> int:
+	"""Ticked tasks as a whole percentage, 0 to 100."""
+	return min(max(round(done * 100 / total), 0), 100) if total else 0
+
+
 def _template_weeks(template: str) -> int:
 	stages = frappe.get_cached_doc("Livestock Template", template).stages
 	return max((cint(stage.end_week) for stage in stages), default=0)
@@ -153,6 +158,7 @@ def batch_overview(project: str) -> dict:
 				"photos": [url for url in week["attachments"] if week_cards.is_image(url)],
 				"files": len([url for url in week["attachments"] if not week_cards.is_image(url)]),
 				"current": week["week"] == metrics["week"] and week["status"] == "Open",
+				"progress": _progress(week["tasks_done"], week["tasks_total"]),
 			}
 			for week in weeks
 		],

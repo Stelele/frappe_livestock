@@ -14,7 +14,7 @@ from erpnext.manufacturing.doctype.work_order.work_order import make_stock_entry
 from erpnext.stock.doctype.batch.batch import get_batch_qty
 from erpnext.stock.utils import get_stock_balance
 from frappe import _
-from frappe.utils import add_days, cint, flt, getdate
+from frappe.utils import add_days, cint, flt, getdate, today
 
 from frappe_livestock.livestock import housing
 from frappe_livestock.livestock.naming import ensure_batch, stage_batch_id
@@ -78,6 +78,8 @@ def _confirm(project: str, posting_date: str, slot: str | None) -> str:
 	batch = frappe.get_doc("Project", project)
 	if batch.livestock_status != "Growing":
 		frappe.throw(_("Batch {0} is not growing").format(project))
+	if getdate(posting_date) > getdate(today()):
+		frappe.throw(_("A stage move cannot be booked for a future date"))
 	tpl = frappe.get_cached_doc("Livestock Template", batch.livestock_template)
 	idx = cint(batch.livestock_stage_idx)
 	if not 0 <= idx < len(tpl.stages):
@@ -98,6 +100,10 @@ def _confirm(project: str, posting_date: str, slot: str | None) -> str:
 	)
 	if not wo:
 		frappe.throw(_("Batch {0} has no submitted Work Order for {1}").format(project, stage.stage_item))
+
+	# checked before any card is closed: a card with every bird dead cannot be completed
+	if cint(wo.qty) - _stage_deaths(wo.name) <= 0:
+		frappe.throw(_("No birds are alive in batch {0}: there is nothing to move").format(project))
 
 	_close_open_cards(wo.name, posting_date)
 	location = current_location(project)
@@ -131,6 +137,16 @@ def _target_slot(role: str, company: str, slot: str | None) -> str:
 	if frappe.db.get_value("Warehouse", slot, "livestock_occupied_by", for_update=True):
 		frappe.throw(_("Slot {0} is occupied").format(slot))
 	return slot
+
+
+def _stage_deaths(work_order: str) -> int:
+	"""Deaths logged on the stage's week cards, open or closed."""
+	return sum(
+		deaths_in_card(frappe.get_doc("Job Card", name))
+		for name in frappe.get_all(
+			"Job Card", filters={"work_order": work_order, "docstatus": ["<", 2]}, pluck="name"
+		)
+	)
 
 
 def _close_open_cards(work_order: str, posting_date: str) -> None:
@@ -317,14 +333,7 @@ def move_preview(project: str, today: str) -> dict | None:
 		["name", "qty"],
 		as_dict=True,
 	)
-	stage_deaths = 0
-	if wo:
-		stage_deaths = sum(
-			deaths_in_card(frappe.get_doc("Job Card", name))
-			for name in frappe.get_all(
-				"Job Card", filters={"work_order": wo.name, "docstatus": ["<", 2]}, pluck="name"
-			)
-		)
+	stage_deaths = _stage_deaths(wo.name) if wo else 0
 	free_slots = []
 	if due["next_role"]:
 		free_slots = [

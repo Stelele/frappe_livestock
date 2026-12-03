@@ -22,6 +22,10 @@ def ensure_workstations():
 def set_defaults():
 	frappe.db.set_single_value("Manufacturing Settings", "disable_capacity_planning", 1)
 
+	from frappe_livestock.livestock.reminders import seed_reminder_days
+
+	seed_reminder_days()
+
 	if not frappe.db.get_single_value("Livestock Settings", "company"):
 		company = erpnext.get_default_company() or frappe.defaults.get_global_default("company")
 		if company:

@@ -152,6 +152,13 @@ async function livestock_confirm_move(frm) {
 		fields,
 		primary_action_label: __("Confirm move"),
 		async primary_action(values) {
+			if (values.posting_date > frappe.datetime.get_today()) {
+				frappe.show_alert({
+					message: __("A stage move cannot be booked for a future date"),
+					indicator: "red",
+				});
+				return;
+			}
 			dialog.disable_primary_action();
 			try {
 				await frappe.xcall(`${LV_API}.confirm_stage_change`, {
@@ -172,5 +179,7 @@ async function livestock_confirm_move(frm) {
 			}
 		},
 	});
+	// nowhere to move the birds: the confirm stays off until a slot is emptied
+	if (move.next_role && !move.free_slots.length) dialog.disable_primary_action();
 	dialog.show();
 }

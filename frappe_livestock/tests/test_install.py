@@ -26,3 +26,23 @@ class TestFactory(ERPNextTestSuite):
 			for slot in slots:
 				parent = frappe.db.get_value("Warehouse", slot, "parent_warehouse")
 				self.assertEqual(frappe.db.get_value("Warehouse", parent, "livestock_house_role"), role)
+
+
+class TestReminderDefault(IntegrationTestCase):
+	def _unset(self):
+		frappe.db.delete("Singles", {"doctype": "Livestock Settings", "field": "stage_reminder_days"})
+		frappe.clear_document_cache("Livestock Settings", "Livestock Settings")
+
+	def test_unset_reminder_days_are_seeded_and_default_to_three(self):
+		from frappe_livestock.install import set_defaults
+
+		self._unset()
+		set_defaults()
+		self.assertEqual(frappe.db.get_single_value("Livestock Settings", "stage_reminder_days"), 3)
+
+	def test_explicit_zero_stays_zero(self):
+		from frappe_livestock.install import set_defaults
+
+		frappe.db.set_single_value("Livestock Settings", "stage_reminder_days", 0)
+		set_defaults()
+		self.assertEqual(frappe.db.get_single_value("Livestock Settings", "stage_reminder_days"), 0)
