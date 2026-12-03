@@ -117,7 +117,7 @@ def _confirm(project: str, posting_date: str, slot: str | None) -> str:
 	if next_stage:
 		housing.release(old_slot, on_date=posting_date)
 		housing.occupy(target, project)
-		_start_next_stage(project, next_stage, tpl, target, cint(_fg_row(entry).transfer_qty))
+		_start_next_stage(project, next_stage, tpl, target, cint(round(flt(_fg_row(entry).transfer_qty))))
 		frappe.db.set_value("Project", project, {"livestock_stage_idx": idx + 1, "livestock_slot": target})
 	else:
 		# the grow-house slot stays occupied until sell-out empties it

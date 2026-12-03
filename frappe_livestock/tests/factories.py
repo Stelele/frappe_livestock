@@ -235,6 +235,9 @@ def _demo_png(size: int = 96) -> bytes:
 	)
 
 
+DEMO_COMPANY_KEY = "livestock_demo_previous_company"
+
+
 def demo_batch() -> dict:
 	"""Demo data for the UI review (never called by tests; commits).
 
@@ -247,6 +250,10 @@ def demo_batch() -> dict:
 	from frappe_livestock.livestock.week_cards import close_card
 
 	setup = make_broiler_setup()
+	# remember the site's own setting once, so clear_demo_batch can put it back
+	if frappe.defaults.get_global_default(DEMO_COMPANY_KEY) is None:
+		previous = frappe.db.get_single_value("Livestock Settings", "company")
+		frappe.defaults.set_global_default(DEMO_COMPANY_KEY, previous or "")
 	frappe.db.set_single_value("Livestock Settings", "company", setup["company"])
 	housing.ensure_all_slot_workstations(setup["company"])
 	selling_code, growing_code = "T-BRL-2026-10-01", "T-BRL-2026-11-05"
@@ -381,4 +388,8 @@ def clear_demo_batch() -> None:
 			housing.release(slot, frappe.utils.today())
 		# its documents stay as cancelled history; the Project goes so demo_batch can run again
 		frappe.delete_doc("Project", project, ignore_permissions=True, force=True)
+	previous = frappe.defaults.get_global_default(DEMO_COMPANY_KEY)
+	if previous is not None:
+		frappe.db.set_single_value("Livestock Settings", "company", previous or None)
+		frappe.defaults.clear_default(DEMO_COMPANY_KEY, parent="__default")
 	frappe.db.commit()  # nosemgrep: demo helper, run by hand via bench execute
