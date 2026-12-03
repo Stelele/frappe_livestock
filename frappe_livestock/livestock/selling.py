@@ -67,7 +67,7 @@ def _pick_fifo(doc, row, used: dict) -> bool:
 	the pick happens here. Returns True when rows were changed.
 	"""
 	factor = flt(row.conversion_factor) or 1
-	need = flt(row.qty) * factor
+	wanted = need = flt(row.qty) * factor
 	target, changed = row, False
 	for batch_no, project, qty in _fifo_batches(row.item_code, row.warehouse):
 		free = qty - used.get(batch_no, 0)
@@ -90,10 +90,13 @@ def _pick_fifo(doc, row, used: dict) -> bool:
 		target, changed = None, True
 		if need <= 0:
 			break
-	if changed and need > 0:
-		# not enough birds in any batch: the remainder stays unpicked and ERPNext refuses it on submit
-		rest = doc.append("items", frappe.copy_doc(row))
-		rest.update({"batch_no": None, "project": None, "qty": need / factor, "stock_qty": need})
+	if need > 0:
+		# say so now, while the cashier is still at the counter, not as a batch error on submit
+		frappe.throw(
+			_("Only {0} of {1} available in {2}, but {3} are being sold").format(
+				f"{wanted - need:,.0f}", row.item_code, row.warehouse, f"{wanted:,.0f}"
+			)
+		)
 	return changed
 
 
@@ -178,6 +181,8 @@ def _issue(project: str, posting_date: str, warehouse: str, rows: list[dict], re
 def log_selling_mortality(project: str, qty: int, posting_date: str, reason: str | None = None) -> str:
 	"""Book `qty` deaths of a Selling batch as a Material Issue; returns the Stock Entry name."""
 	tpl, final_item, batch_no = _selling_context(project)
+	if flt(qty) != cint(qty):
+		frappe.throw(_("Deaths must be a whole number"))
 	qty = cint(qty)
 	if qty <= 0:
 		frappe.throw(_("Deaths must be more than 0"))

@@ -347,6 +347,11 @@ def clear_demo_batch() -> None:
 	for project in DEMO_BATCHES:
 		if not frappe.db.exists("Project", project):
 			continue
+		cards = frappe.get_all("Job Card", filters={"project": project}, pluck="name")
+		for file in frappe.get_all(
+			"File", filters={"attached_to_doctype": "Job Card", "attached_to_name": ["in", cards or [""]]}
+		):
+			frappe.delete_doc("File", file.name, ignore_permissions=True, force=True)
 		for doctype in ("Sales Invoice", "POS Invoice"):
 			cancel(
 				doctype,

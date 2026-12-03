@@ -198,6 +198,10 @@ class TestSelling(ERPNextTestSuite):
 		self.assertEqual(frappe.db.get_value("Project", CODE, "livestock_status"), "Completed")
 		self.assertEqual(frappe.db.get_value("Project", SECOND, "livestock_status"), "Selling")
 
+	def test_sale_beyond_birds_in_stock_refused_with_count(self):
+		with self.assertRaisesRegex(frappe.ValidationError, "Only 495 of T-Broiler"):
+			self._sell([(None, 600)])
+
 	def test_last_birds_dying_completes_batch(self):
 		grow_slot = frappe.db.get_value("Warehouse", {"livestock_occupied_by": CODE}, "name")
 		self._sell([(f"{CODE}-S2", 490)])

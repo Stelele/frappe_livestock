@@ -75,16 +75,19 @@ async function livestock_render_checklist(frm) {
 		input.disabled = true;
 		try {
 			const done = await frappe.xcall(`${LV_CARD_API}.set_week_task`, {
-				card: frm.doc.name,
+				card,
 				row,
 				done: input.checked ? 1 : 0,
 			});
-			// keep the loaded doc in step without marking the form dirty
-			const local = (frm.doc.livestock_week_tasks || []).find((task) => task.name === row);
+			// keep the loaded doc in step without marking the form dirty (if it is still this card)
+			const local =
+				frm.doc.name === card &&
+				(frm.doc.livestock_week_tasks || []).find((task) => task.name === row);
 			if (local) local.done = done;
 			$(input).closest(".lv-task").toggleClass("lv-task-done", !!done);
 		} catch (error) {
 			input.checked = !input.checked;
+			$(input).closest(".lv-task").toggleClass("lv-task-done", input.checked);
 			frappe.show_alert({
 				message: error?.message || __("Could not save the task."),
 				indicator: "red",
