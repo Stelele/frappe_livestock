@@ -2,6 +2,8 @@
 // actions, shown on the Overview tab. The HTML is rendered server-side from
 // templates/livestock/*.html (batch_overview API); nothing is built from strings here.
 const LV_API = "frappe_livestock.api.batch";
+// only the latest refresh may render: an older response arriving last would paint stale state
+let livestock_overview_token = 0;
 
 frappe.ui.form.on("Project", {
 	refresh(frm) {
@@ -15,6 +17,7 @@ frappe.ui.form.on("Project", {
 	},
 
 	async livestock_overview(frm) {
+		const token = ++livestock_overview_token;
 		let overview;
 		try {
 			overview = await frappe.xcall(`${LV_API}.batch_overview`, { project: frm.doc.name });
@@ -22,6 +25,7 @@ frappe.ui.form.on("Project", {
 			frappe.show_alert({ message: __("Could not load the batch view."), indicator: "red" });
 			return;
 		}
+		if (token !== livestock_overview_token) return;
 		if (!overview || frm.doc.name !== overview.code) return;
 
 		// the batch view takes the Overview tab's place: a batch has no Tasks for ERPNext's overview
