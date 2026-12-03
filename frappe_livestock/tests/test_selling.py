@@ -293,3 +293,30 @@ class TestSelling(ERPNextTestSuite):
 		with freeze_time("2027-01-23 12:00:00"):
 			self.assertTrue(selling.retry_sell_out(CODE, "2027-01-23"))
 			self.assertFalse(selling.retry_sell_out(CODE, "2027-01-23"))
+
+	def test_fifo_pre_count_resolves_bundle_rows(self):
+		run_to_selling(300, "2026-12-02", "2026-12-30", "2027-01-20")
+		with freeze_time(f"{SALE_DAY} 12:00:00"):
+			si = create_sales_invoice(
+				company=self.setup["company"],
+				item_code="T-Broiler",
+				qty=400,
+				warehouse=self.shop,
+				update_stock=1,
+				posting_date=SALE_DAY,
+				do_not_save=True,
+			)
+			si.items[0].batch_no = None
+			rest = frappe.copy_doc(si.items[0])
+			rest.update({"qty": 100, "stock_qty": 100, "batch_no": None})
+			si.append("items", rest)
+			# the first row's batch comes from a bundle, not from batch_no
+			first = si.items[0]
+
+			def row_batch(row):
+				return f"{CODE}-S2" if row is first else row.get("batch_no")
+
+			with patch.object(selling, "_row_batch", side_effect=row_batch):
+				selling.stamp_project(si)
+		picked = [(row.batch_no, row.qty) for row in si.items if row.batch_no]
+		self.assertEqual(picked, [(f"{CODE}-S2", 95), (f"{SECOND}-S2", 5)])

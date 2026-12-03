@@ -230,7 +230,7 @@ def _try_close(card_name: str) -> bool:
 	return True
 
 
-IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic")
+IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".gif", ".webp")
 
 
 def _week_card(project: str, week: int):

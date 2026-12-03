@@ -7,11 +7,11 @@
 	<div class="lv-move-facts">
 		<div class="lv-stat">
 			<div class="lv-stat-label">{{ _("Birds moving") }}</div>
-			<div class="lv-stat-value">{{ frappe.utils.fmt_money(move.alive, 0) }}</div>
+			<div class="lv-stat-value">{{ count(move.alive) }}</div>
 		</div>
 		<div class="lv-stat">
 			<div class="lv-stat-label">{{ _("Deaths this stage") }}</div>
-			<div class="lv-stat-value">{{ move.stage_deaths }}</div>
+			<div class="lv-stat-value">{{ count(move.stage_deaths) }}</div>
 			<div class="lv-stat-sub">{{ _("booked as the stage's loss") }}</div>
 		</div>
 	</div>
@@ -20,7 +20,7 @@
 		{% if move.inputs %}
 		<ul class="lv-list">
 			{% for row in move.inputs %}
-			<li><span>{{ row.item_code | e }}</span><span>{{ frappe.utils.fmt_money(row.qty, 0) }} {{ row.uom | e }}</span></li>
+			<li><span>{{ row.item_code | e }}</span><span>{{ count(row.qty) }} {{ row.uom | e }}</span></li>
 			{% endfor %}
 		</ul>
 		{% else %}

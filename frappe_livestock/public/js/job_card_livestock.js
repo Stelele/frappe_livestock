@@ -20,6 +20,16 @@ frappe.ui.form.on("Job Card", {
 
 		// the timer and its Start/Pause buttons live in the job_card_dashboard field hidden above
 		frm.events.hide_timer?.(frm);
+		// not relied on alone: hide the timer wrapper and the job buttons ourselves
+		frm.fields_dict.job_card_dashboard?.$wrapper?.hide();
+		frm.layout.wrapper
+			.find(
+				".jcd-btn-start, .jcd-btn-pause, .jcd-btn-resume, .jcd-btn-complete, .jcd-btn-move"
+			)
+			.hide();
+		["Start Job", "Pause Job", "Resume Job", "Complete Job"].forEach((label) =>
+			frm.remove_custom_button(__(label))
+		);
 		frm.set_intro(
 			frm.doc.docstatus === 0
 				? __(
@@ -33,8 +43,20 @@ frappe.ui.form.on("Job Card", {
 	},
 });
 
+let livestock_checklist_token = 0;
+
 async function livestock_render_checklist(frm) {
-	const { html } = await frappe.xcall(`${LV_CARD_API}.week_checklist`, { card: frm.doc.name });
+	const token = ++livestock_checklist_token;
+	const card = frm.doc.name;
+	let html;
+	try {
+		({ html } = await frappe.xcall(`${LV_CARD_API}.week_checklist`, { card }));
+	} catch (error) {
+		frappe.show_alert({ message: __("Could not load the week's tasks."), indicator: "red" });
+		return;
+	}
+	// a newer refresh or another card was opened while this one loaded
+	if (token !== livestock_checklist_token || frm.doc.name !== card) return;
 	frm.layout.wrapper.find(".lv-checklist-host").remove();
 	const title = $(document.createElement("div"))
 		.addClass("lv-checklist-title")

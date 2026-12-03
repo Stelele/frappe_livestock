@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 import frappe
 from erpnext.tests.utils import ERPNextTestSuite
 from frappe.tests.classes.context_managers import freeze_time
@@ -50,6 +52,36 @@ class TestBatchApi(ERPNextTestSuite):
 		with freeze_time("2026-12-03 12:00:00"):
 			self.assertRaises(frappe.ValidationError, batch_api.log_mortality, CODE, 0)
 			self.assertRaises(frappe.ValidationError, batch_api.log_mortality, CODE, 1, None, "2026-12-05")
+
+	def test_log_mortality_refuses_more_than_alive(self):
+		receive_chicks(500, "2026-12-01")
+		with freeze_time("2026-12-03 12:00:00"):
+			batch_api.log_mortality(CODE, 495, None, "2026-12-03")
+			with self.assertRaisesRegex(frappe.ValidationError, "Only 5 birds are alive"):
+				batch_api.log_mortality(CODE, 6, None, "2026-12-03")
+			self.assertEqual(batch_api.log_mortality(CODE, 5, None, "2026-12-03")["alive"], 0)
+
+	def test_batch_overview_renders_braces_in_names(self):
+		receive_chicks(500, "2026-12-01")
+		with freeze_time("2026-12-03 12:00:00"):
+			with patch.object(
+				batch_api.stage_change,
+				"move_preview",
+				return_value={
+					"next_role": "{A} <b>",
+					"from_item": "x",
+					"to_item": "y",
+					"expected_date": "2026-12-03",
+					"alive": 1234,
+					"stage_deaths": 0,
+					"inputs": [],
+					"free_slots": [],
+					"suggested_slot": None,
+				},
+			):
+				overview = batch_api.batch_overview(CODE)
+		self.assertIn("Move to {A} &lt;b&gt;", overview["html"])
+		self.assertIn("1,234", overview["move_html"])
 
 	def test_log_mortality_selling_issues_stock(self):
 		run_to_selling(495, "2026-12-01", "2026-12-29", "2027-01-19")
