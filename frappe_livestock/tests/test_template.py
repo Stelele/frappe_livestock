@@ -49,6 +49,11 @@ class TestTemplateSync(ERPNextTestSuite):
 		doc.stages[1].start_week = 6
 		self.assertRaises(frappe.ValidationError, doc.save)
 
+	def test_week_task_outside_stages_rejected(self):
+		doc = frappe.get_doc("Livestock Template", self.template)
+		doc.append("week_tasks", {"week": 9, "task": "Never happens"})
+		self.assertRaises(frappe.ValidationError, doc.save)
+
 	def test_bom_company_is_livestock_settings_company(self):
 		company = self.setup["company"]
 		other = frappe.db.get_value("Company", {"name": ["!=", company]}, "name")

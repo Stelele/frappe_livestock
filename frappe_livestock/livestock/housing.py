@@ -1,6 +1,6 @@
 import frappe
 from frappe import _
-from frappe.utils import date_diff, today
+from frappe.utils import cint, date_diff, today
 
 from frappe_livestock.livestock.template import ensure_workstation_type
 
@@ -65,7 +65,7 @@ SLOT_CAPACITY = 2
 
 def _ensure_workstation(slot: str) -> None:
 	if frappe.db.exists("Workstation", slot):
-		if frappe.db.get_value("Workstation", slot, "production_capacity") < SLOT_CAPACITY:
+		if cint(frappe.db.get_value("Workstation", slot, "production_capacity")) < SLOT_CAPACITY:
 			frappe.db.set_value("Workstation", slot, "production_capacity", SLOT_CAPACITY)
 		return
 	frappe.get_doc(

@@ -190,9 +190,10 @@ def _current_stage_item(project: str) -> str | None:
 
 def _current_stage_start(project: str):
 	"""The date the batch entered its current stage: its last stage move, else its placement."""
-	moved = frappe.db.get_value(
+	stage_orders = frappe.get_all("Work Order", filters={"project": project}, pluck="name")
+	moved = stage_orders and frappe.db.get_value(
 		"Stock Entry",
-		{"project": project, "purpose": "Manufacture", "docstatus": 1},
+		{"work_order": ["in", stage_orders], "purpose": "Manufacture", "docstatus": 1},
 		"posting_date",
 		order_by="posting_date desc",
 	)

@@ -101,10 +101,10 @@ def stamp_project(doc, method=None):
 	"""validate on POS Invoice / Sales Invoice: each livestock-batch row takes its batch's Project.
 
 	A final-stage row without a batch is first given one, oldest batch first (FIFO), but only when the
-	invoice moves stock (a POS Invoice, or a Sales Invoice with Update Stock).
+	invoice moves stock (Update Stock set, on a POS Invoice or a Sales Invoice).
 	"""
 	rows = list(doc.get("items") or [])
-	picks = doc.doctype == "POS Invoice" or cint(doc.get("update_stock"))
+	picks = cint(doc.get("update_stock"))
 	used, final_items, changed = {}, None, False
 	for row in rows:
 		batch_no = _row_batch(row)

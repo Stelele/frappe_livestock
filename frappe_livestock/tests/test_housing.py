@@ -46,6 +46,12 @@ class TestHousing(ERPNextTestSuite):
 			self.assertEqual(frappe.db.get_value("Workstation", slot, "warehouse"), slot)
 			self.assertEqual(frappe.db.get_value("Workstation", slot, "workstation_type"), "Livestock House")
 
+	def test_workstation_with_zero_capacity_is_raised(self):
+		slot = self.setup["brooder_slots"][0]
+		frappe.db.set_value("Workstation", slot, "production_capacity", 0)
+		frappe.get_doc("Warehouse", slot).save()
+		self.assertEqual(frappe.db.get_value("Workstation", slot, "production_capacity"), 2)
+
 	def test_housing_rows(self):
 		housing.occupy(self.a, self.project.name)
 		frappe.db.set_value("Project", self.project.name, "livestock_status", "Growing")

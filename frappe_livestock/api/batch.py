@@ -160,7 +160,7 @@ def batch_overview(project: str) -> dict:
 				"current": week["week"] == metrics["week"] and week["status"] == "Open",
 				"progress": _progress(week["tasks_done"], week["tasks_total"]),
 			}
-			for week in weeks
+			for week in map(_readable_week, weeks)
 		],
 	}
 	return {
@@ -225,6 +225,13 @@ def stage_changes_due_card(filters=None) -> dict:
 	"""Number Card: batches whose stage move is due and waiting for the owner's confirm."""
 	_require(UI_ROLES)
 	return {"value": len(stage_change.due_batches(today())), "fieldtype": "Int"}
+
+
+def _readable_week(week: dict) -> dict:
+	"""A week whose card the user can't open shows no link and no attachments."""
+	if week.get("card") and not frappe.has_permission("Job Card", "read", week["card"]):
+		return {**week, "card": None, "attachments": []}
+	return week
 
 
 def _livestock_card(card: str, ptype: str):

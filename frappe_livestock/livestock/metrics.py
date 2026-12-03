@@ -59,7 +59,7 @@ def _sales(project: str, final_item: str) -> tuple[float, float]:
 		)
 		for row in rows:
 			revenue += flt(row.base_net_amount)
-			if row.item_code == final_item and (doctype == "POS Invoice" or cint(row.update_stock)):
+			if row.item_code == final_item and cint(row.update_stock):
 				sold += flt(row.stock_qty)
 	return sold, revenue
 
