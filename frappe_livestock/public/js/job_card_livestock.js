@@ -93,7 +93,8 @@ async function livestock_render_checklist(frm) {
 				indicator: "red",
 			});
 		} finally {
-			input.disabled = frm.doc.docstatus !== 0;
+			// only this card's state decides: the form may have moved to another card meanwhile
+			input.disabled = frm.doc.name !== card || frm.doc.docstatus !== 0;
 		}
 	});
 }

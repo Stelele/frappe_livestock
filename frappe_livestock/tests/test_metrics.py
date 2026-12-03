@@ -9,7 +9,7 @@ from frappe.tests.classes.context_managers import freeze_time
 
 from frappe_livestock.livestock import housing, selling, stage_change
 from frappe_livestock.livestock.metrics import batch_metrics
-from frappe_livestock.tests.factories import make_broiler_setup, receive_chicks
+from frappe_livestock.tests.factories import _item, make_broiler_setup, receive_chicks
 
 CODE = "T-BRL-2026-12-01"
 
@@ -163,6 +163,80 @@ class TestMetrics(ERPNextTestSuite):
 			pi.items[0].pr_detail = None
 			pi.items[0].purchase_receipt = None
 			pi.insert()
+			pi.submit()
+		self.assertEqual(batch_metrics(CODE)["cost_to_date"], 700)
+
+	def test_order_line_received_twice_partly_invoiced(self):
+		"""An order line received in two receipts and half invoiced from the order: the rest stays a cost."""
+		from erpnext.buying.doctype.purchase_order.purchase_order import (
+			make_purchase_invoice,
+			make_purchase_receipt,
+		)
+
+		receive_chicks(500, "2026-12-01", rate=1.0)
+		with freeze_time("2026-12-10 12:00:00"):
+			po = frappe.get_doc(
+				{
+					"doctype": "Purchase Order",
+					"company": self.setup["company"],
+					"supplier": self.setup["supplier"],
+					"transaction_date": "2026-12-10",
+					"schedule_date": "2026-12-10",
+					"items": [
+						{
+							"item_code": "T-Feed",
+							"qty": 10,
+							"rate": 20,
+							"project": CODE,
+							"schedule_date": "2026-12-10",
+							"warehouse": self.setup["brooder_slots"][0],
+						}
+					],
+				}
+			)
+			po.insert()
+			po.submit()
+			for qty in (6, 4):
+				pr = make_purchase_receipt(po.name)
+				pr.items[0].qty = qty
+				pr.items[0].project = CODE
+				pr.insert()
+				pr.submit()
+			pi = make_purchase_invoice(po.name)
+			pi.items[0].qty = 6
+			pi.items[0].project = CODE
+			pi.items[0].pr_detail = None
+			pi.items[0].purchase_receipt = None
+			pi.insert()
+			pi.submit()
+		# 6 invoiced (120) + 4 received, not yet invoiced (80) + chicks (500)
+		self.assertEqual(batch_metrics(CODE)["cost_to_date"], 700)
+
+	def test_direct_invoice_does_not_bill_an_unrelated_receipt(self):
+		"""An invoice row with no order or receipt link bills nothing it was not raised from."""
+		receive_chicks(500, "2026-12-01", rate=1.0)
+		self._buy_feed("2026-12-10")
+		_item("T-Office Supplies")
+		with freeze_time("2026-12-11 12:00:00"):
+			pi = frappe.get_doc(
+				{
+					"doctype": "Purchase Invoice",
+					"company": self.setup["company"],
+					"supplier": self.setup["supplier"],
+					"posting_date": "2026-12-11",
+					"set_posting_time": 1,
+					"items": [
+						{
+							"item_code": "T-Office Supplies",
+							"qty": 10,
+							"rate": 20,
+							"po_detail": "",
+							"pr_detail": "",
+						}
+					],
+				}
+			)
+			pi.insert(ignore_permissions=True)
 			pi.submit()
 		self.assertEqual(batch_metrics(CODE)["cost_to_date"], 700)
 
