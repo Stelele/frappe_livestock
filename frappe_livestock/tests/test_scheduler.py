@@ -82,6 +82,25 @@ class TestScheduler(ERPNextTestSuite):
 			reminders.notify_due("2026-12-31")
 		self.assertEqual(len(self._logs()), len(users))
 
+	def test_unrelated_notification_does_not_suppress_reminder(self):
+		receive_chicks(500, "2026-12-01")
+		users = reminders._recipients()
+		with freeze_time("2026-12-28 12:00:00"):
+			for user in users:
+				frappe.get_doc(
+					{
+						"doctype": "Notification Log",
+						"for_user": user,
+						"type": "Mention",
+						"subject": "Someone mentioned you",
+						"document_type": "Project",
+						"document_name": CODE,
+					}
+				).insert(ignore_permissions=True)
+			reminders.notify_due("2026-12-28")
+		reminders_sent = [log for log in self._logs() if ": move to " in log.subject]
+		self.assertEqual(len(reminders_sent), len(users))
+
 	def test_unset_reminder_days_default_to_three(self):
 		receive_chicks(500, "2026-12-01")
 		frappe.db.delete("Singles", {"doctype": "Livestock Settings", "field": "stage_reminder_days"})

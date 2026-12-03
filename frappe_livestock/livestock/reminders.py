@@ -80,6 +80,7 @@ def _already_sent(user: str, project: str) -> bool:
 				"for_user": user,
 				"document_type": "Project",
 				"document_name": project,
+				"subject": ["like", f"%{project}: move to %"],
 				"creation": [">=", f"{nowdate()} 00:00:00"],
 			},
 		)

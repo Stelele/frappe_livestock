@@ -289,7 +289,7 @@ def _start_next_stage(project, next_stage, tpl, slot, alive) -> None:
 	if not name:
 		frappe.throw(_("Batch {0} has no draft Work Order for {1}").format(project, next_stage.stage_item))
 	wo = frappe.get_doc("Work Order", name)
-	is_last = next_stage.idx == len(tpl.stages)
+	is_last = next_stage.name == tpl.stages[-1].name
 	wo.update(
 		{
 			"qty": alive,
