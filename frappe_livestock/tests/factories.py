@@ -399,5 +399,6 @@ def clear_demo_batch() -> None:
 			frappe.db.set_single_value("Livestock Settings", "company", previous)
 		else:  # the site had none: leave it unset again rather than writing an empty required value
 			frappe.db.delete("Singles", {"doctype": "Livestock Settings", "field": "company"})
+			frappe.clear_document_cache("Livestock Settings", "Livestock Settings")
 		frappe.defaults.clear_default(DEMO_COMPANY_KEY, parent="__default")
 	frappe.db.commit()  # nosemgrep: demo helper, run by hand via bench execute
