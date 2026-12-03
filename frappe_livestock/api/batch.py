@@ -92,7 +92,7 @@ def log_mortality(project: str, qty: int, reason: str | None = None, posting_dat
 	if status == "Growing":
 		alive = batch_metrics(project)["alive"]
 		if qty > alive:
-			frappe.throw(_("Only {0} birds are alive in batch {1}").format(alive, project))
+			frappe.throw(_("Only {0} birds are alive in batch {1}").format(_count(alive), project))
 		week_cards.log_death(project, qty, posting_date, reason)
 	elif status == "Selling":
 		selling.log_selling_mortality(project, qty, posting_date, reason)
