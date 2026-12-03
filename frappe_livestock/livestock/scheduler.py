@@ -15,7 +15,10 @@ def daily(today: str | None = None) -> None:
 		reminders.notify_due(today)
 	except Exception:
 		frappe.log_error(title="Livestock: stage change reminders failed")
-	retry_sell_outs(today)
+	try:
+		retry_sell_outs(today)
+	except Exception:
+		frappe.log_error(title="Livestock: sell-out retries failed")
 
 
 def retry_sell_outs(today: str) -> None:
