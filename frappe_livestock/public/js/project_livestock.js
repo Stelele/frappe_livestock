@@ -37,7 +37,7 @@ frappe.ui.form.on("Project", {
 		host.off("click.lv").on("click.lv", "[data-lv-action]", (event) => {
 			const action = event.currentTarget.dataset.lvAction;
 			if (action === "log-mortality") livestock_log_mortality(frm);
-			if (action === "move") livestock_confirm_move(frm, overview);
+			if (action === "move") livestock_confirm_move(frm);
 		});
 
 		const active = ["Growing", "Selling"].includes(overview.status);
@@ -50,7 +50,7 @@ frappe.ui.form.on("Project", {
 			const label = overview.move.next_role
 				? __("Move to {0}", [overview.move.next_role])
 				: __("Move to selling");
-			frm.add_custom_button(label, () => livestock_confirm_move(frm, overview));
+			frm.add_custom_button(label, () => livestock_confirm_move(frm));
 		}
 	},
 });
@@ -92,6 +92,11 @@ function livestock_log_mortality(frm) {
 					indicator: "green",
 				});
 				frm.reload_doc();
+			} catch (error) {
+				frappe.show_alert({
+					message: error?.message || __("Could not log the deaths."),
+					indicator: "red",
+				});
 			} finally {
 				dialog.enable_primary_action();
 			}
@@ -104,8 +109,21 @@ function livestock_log_mortality(frm) {
 	dialog.$wrapper.one("shown.bs.modal", () => qty.$input.trigger("focus"));
 }
 
-function livestock_confirm_move(frm, overview) {
+async function livestock_confirm_move(frm) {
+	// the batch view may be minutes old: the dialog confirms what is due now
+	let overview;
+	try {
+		overview = await frappe.xcall(`${LV_API}.batch_overview`, { project: frm.doc.name });
+	} catch (error) {
+		frappe.show_alert({ message: __("Could not load the move."), indicator: "red" });
+		return;
+	}
 	const move = overview.move;
+	if (!move) {
+		frappe.show_alert({ message: __("No move is due for this batch."), indicator: "orange" });
+		frm.reload_doc();
+		return;
+	}
 	const fields = [
 		{ fieldname: "summary", fieldtype: "HTML", options: overview.move_html },
 		{
@@ -143,6 +161,11 @@ function livestock_confirm_move(frm, overview) {
 				dialog.hide();
 				frappe.show_alert({ message: __("Batch moved"), indicator: "green" });
 				frm.reload_doc();
+			} catch (error) {
+				frappe.show_alert({
+					message: error?.message || __("Could not move the batch."),
+					indicator: "red",
+				});
 			} finally {
 				dialog.enable_primary_action();
 			}

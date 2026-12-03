@@ -1,7 +1,7 @@
 import erpnext
 import frappe
 from frappe import _
-from frappe.utils import cint, fmt_money, formatdate, getdate, today
+from frappe.utils import cint, flt, fmt_money, formatdate, getdate, today
 
 from frappe_livestock.livestock import housing, purchases, selling, stage_change, week_cards
 from frappe_livestock.livestock.metrics import batch_metrics
@@ -47,7 +47,7 @@ def project_query(doctype, txt, searchfield, start, page_len, filters):
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
 	filters = frappe.parse_json(filters) if isinstance(filters, str) else (filters or {})
 	if purchases.is_input_item_any(filters.get("item_code")):
-		company = frappe.db.get_single_value("Livestock Settings", "company") or erpnext.get_default_company()
+		company = _company()
 		needle = (txt or "").lower()
 		rows = [
 			(b["project"], b["label"])
@@ -90,12 +90,20 @@ def log_mortality(project: str, qty: int, reason: str | None = None, posting_dat
 		frappe.throw(_("Deaths cannot be logged for a future date"))
 	status = frappe.db.get_value("Project", project, "livestock_status")
 	if status == "Growing":
+		alive = batch_metrics(project)["alive"]
+		if qty > alive:
+			frappe.throw(_("Only {0} birds are alive in batch {1}").format(alive, project))
 		week_cards.log_death(project, qty, posting_date, reason)
 	elif status == "Selling":
 		selling.log_selling_mortality(project, qty, posting_date, reason)
 	else:
 		frappe.throw(_("Batch {0} is not active").format(project))
 	return batch_metrics(project)
+
+
+def _count(value) -> str:
+	"""A bird count or quantity with thousands separators (not money)."""
+	return f"{flt(value):,.0f}"
 
 
 def _template_weeks(template: str) -> int:
@@ -126,6 +134,7 @@ def batch_overview(project: str) -> dict:
 		return fmt_money(value, currency=currency)
 
 	context = {
+		"count": _count,
 		"m": metrics,
 		"active": metrics["status"] in purchases.ACTIVE,
 		"can_move": can_move,
@@ -157,7 +166,7 @@ def batch_overview(project: str) -> dict:
 		"move_html": move
 		and frappe.render_template(
 			"frappe_livestock/templates/livestock/stage_move.html",
-			{"move": move, "expected": formatdate(move["expected_date"])},
+			{"move": move, "count": _count, "expected": formatdate(move["expected_date"])},
 		),
 	}
 

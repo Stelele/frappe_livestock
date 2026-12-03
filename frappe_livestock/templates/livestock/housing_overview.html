@@ -26,7 +26,7 @@
 				<div class="lv-slot-name">{{ slot.label | e }}</div>
 				<div class="lv-slot-batch text-muted">
 					{% if slot.rested_days is not none %}
-					{{ _("Resting {0} days").format(slot.rested_days) if slot.rested_days != 1 else _("Resting 1 day") }}
+					{% if slot.rested_days == 0 %}{{ _("Ready") }}{% elif slot.rested_days == 1 %}{{ _("Resting 1 day") }}{% else %}{{ _("Resting {0} days").format(slot.rested_days) }}{% endif %}
 					{% else %}
 					{{ _("Never used") }}
 					{% endif %}

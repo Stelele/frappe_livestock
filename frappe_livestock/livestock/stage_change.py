@@ -125,10 +125,10 @@ def _confirm(project: str, posting_date: str, slot: str | None) -> str:
 
 def _target_slot(role: str, company: str, slot: str | None) -> str:
 	if not slot:
-		return housing.pick_free_slot(role, company)
+		return housing.pick_free_slot(role, company, lock=True)
 	if slot not in housing.slots_for_role(role, company):
 		frappe.throw(_("{0} is not a slot of house role {1}").format(slot, role))
-	if frappe.db.get_value("Warehouse", slot, "livestock_occupied_by"):
+	if frappe.db.get_value("Warehouse", slot, "livestock_occupied_by", for_update=True):
 		frappe.throw(_("Slot {0} is occupied").format(slot))
 	return slot
 

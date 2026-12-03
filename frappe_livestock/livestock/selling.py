@@ -107,8 +107,9 @@ def stamp_project(doc, method=None):
 	picks = doc.doctype == "POS Invoice" or cint(doc.get("update_stock"))
 	used, final_items, changed = {}, None, False
 	for row in rows:
-		if row.get("batch_no"):
-			used[row.batch_no] = used.get(row.batch_no, 0) + flt(row.get("stock_qty") or row.get("qty"))
+		batch_no = _row_batch(row)
+		if batch_no:
+			used[batch_no] = used.get(batch_no, 0) + flt(row.get("stock_qty") or row.get("qty"))
 	for row in rows:
 		if (
 			picks

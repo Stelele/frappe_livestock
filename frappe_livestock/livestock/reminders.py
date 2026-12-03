@@ -20,7 +20,7 @@ def notify_due(today: str) -> list[str]:
 			"Overdue: " if overdue else "", due["project"], due["next_role"] or "selling"
 		)
 		for user in recipients:
-			if _already_sent(user, subject, due["project"]):
+			if _already_sent(user, due["project"]):
 				continue
 			log = frappe.get_doc(
 				{
@@ -50,13 +50,12 @@ def _recipients() -> list[str]:
 	)
 
 
-def _already_sent(user: str, subject: str, project: str) -> bool:
+def _already_sent(user: str, project: str) -> bool:
 	return bool(
 		frappe.db.exists(
 			"Notification Log",
 			{
 				"for_user": user,
-				"subject": subject,
 				"document_type": "Project",
 				"document_name": project,
 				"creation": [">=", f"{nowdate()} 00:00:00"],

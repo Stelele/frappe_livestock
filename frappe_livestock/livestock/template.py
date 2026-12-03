@@ -9,11 +9,6 @@ def week_operation_name(template: str, week: int) -> str:
 	return f"{template} W{week:02d}"
 
 
-def get_stage(template: str, idx: int) -> frappe._dict:
-	doc = frappe.get_cached_doc("Livestock Template", template)
-	return frappe._dict(doc.stages[idx].as_dict())
-
-
 def validate_stages(template_doc) -> None:
 	if not template_doc.stages:
 		frappe.throw(_("A livestock template needs at least one stage"))
@@ -25,6 +20,8 @@ def validate_stages(template_doc) -> None:
 		)
 	previous = None
 	for stage in template_doc.stages:
+		if stage.end_week < stage.start_week:
+			frappe.throw(_("Row {0}: end week cannot be before start week").format(stage.idx))
 		if previous is None:
 			if stage.from_item != template_doc.stocking_item:
 				frappe.throw(_("Row {0}: first stage must start from the stocking item").format(stage.idx))

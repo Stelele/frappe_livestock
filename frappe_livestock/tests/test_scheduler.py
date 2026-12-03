@@ -72,3 +72,12 @@ class TestScheduler(ERPNextTestSuite):
 			frappe.db.get_value("Job Card", {"project": CODE, "livestock_week": 1}, "docstatus"), 1
 		)
 		self.assertEqual(frappe.db.count("Error Log"), errors + 1)
+
+	def test_overdue_crossing_on_same_day_sends_one_log(self):
+		receive_chicks(500, "2026-12-01")
+		users = reminders._recipients()
+		with freeze_time("2026-12-28 12:00:00"):
+			reminders.notify_due("2026-12-28")
+			# the same day the reminder window passes: the subject changes, the nudge must not repeat
+			reminders.notify_due("2026-12-31")
+		self.assertEqual(len(self._logs()), len(users))
