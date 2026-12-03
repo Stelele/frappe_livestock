@@ -100,6 +100,8 @@ def close_card(card_name: str, on: datetime | None = None) -> None:
 	card = frappe.get_doc("Job Card", card_name)
 	if card.docstatus != 0:
 		return
+	# one log per week: an amended card arrives with its cancelled original's logs, so replace them
+	card.set("time_logs", [])
 	fill_week_log(card, on)
 	card.flags.ignore_permissions = True
 	card.submit()

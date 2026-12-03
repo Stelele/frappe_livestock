@@ -67,6 +67,25 @@ class TestWeekCards(ERPNextTestSuite):
 		close_card(name)  # idempotent
 		self.assertEqual(len(frappe.get_doc("Job Card", name).time_logs), 1)
 
+	def test_close_card_replaces_copied_time_logs(self):
+		receive_chicks(500, "2026-12-01")
+		name = self._card(CODE, 1)
+		self._log_deaths(name, 3)
+		card = frappe.get_doc("Job Card", name)
+		# as an amended card would carry over from its cancelled original
+		card.append(
+			"time_logs",
+			{"from_time": "2026-12-01 00:00:00", "to_time": "2026-12-07 23:59:59", "completed_qty": 497},
+		)
+		card.flags.ignore_permissions = True
+		card.save()
+		close_card(name)
+
+		card = frappe.get_doc("Job Card", name)
+		self.assertEqual(len(card.time_logs), 1)
+		self.assertEqual((card.total_completed_qty, card.process_loss_qty), (497, 3))
+		self.assertEqual(frappe.db.get_value("Job Card", self._card(CODE, 2), "for_quantity"), 497)
+
 	def test_each_week_books_only_its_own_deaths(self):
 		receive_chicks(500, "2026-12-01")
 		self._log_deaths(self._card(CODE, 1), 3)
