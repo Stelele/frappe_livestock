@@ -36,6 +36,11 @@ def livestock_ui(bootinfo) -> None:
 @frappe.whitelist()
 def active_batches() -> list[dict]:
 	_require(ROLES)
+	return _readable_batches()
+
+
+def _readable_batches() -> list[dict]:
+	"""Active batches the user may read (User Permissions and sharing on Project apply)."""
 	return [
 		row
 		for row in purchases.active_batches(_company())
@@ -60,7 +65,7 @@ def project_query(doctype, txt, searchfield, start, page_len, filters):
 		]
 		return rows[int(start) : int(start) + int(page_len)]
 	like = f"%{txt}%"
-	return frappe.get_all(
+	return frappe.get_list(
 		"Project",
 		filters={"status": ["!=", "Cancelled"]},
 		or_filters={"name": ["like", like], "project_name": ["like", like]},
@@ -223,7 +228,7 @@ def housing_overview() -> dict:
 def birds_alive_card(filters=None) -> dict:
 	"""Number Card: birds alive across all active batches."""
 	_require(UI_ROLES)
-	alive = sum(batch_metrics(b["project"])["alive"] for b in purchases.active_batches(_company()))
+	alive = sum(batch_metrics(b["project"])["alive"] for b in _readable_batches())
 	return {"value": alive, "fieldtype": "Int"}
 
 
@@ -231,7 +236,10 @@ def birds_alive_card(filters=None) -> dict:
 def stage_changes_due_card(filters=None) -> dict:
 	"""Number Card: batches whose stage move is due and waiting for the owner's confirm."""
 	_require(UI_ROLES)
-	return {"value": len(stage_change.due_batches(today())), "fieldtype": "Int"}
+	due = [
+		b for b in stage_change.due_batches(today()) if frappe.has_permission("Project", "read", b["project"])
+	]
+	return {"value": len(due), "fieldtype": "Int"}
 
 
 def _readable_week(week: dict) -> dict:

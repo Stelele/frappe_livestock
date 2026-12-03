@@ -106,7 +106,7 @@ def close_card(card_name: str, on: datetime | None = None) -> None:
 
 
 def fill_log_on_submit(doc, method=None):
-	"""Job Card before_validate: an owner submitting a livestock week card by hand gets its log filled.
+	"""Job Card before_validate (on submit): an owner submitting a livestock week card by hand gets its log.
 
 	ERPNext computes the card's totals in `validate` and wants a time log on submit, so the log is
 	written here, up to now (or the week's end, if that came first).
@@ -153,7 +153,12 @@ def close_elapsed_cards(today: str, project: str | None = None) -> list[str]:
 		fields=["name", "project", "livestock_week", "work_order", "sequence_id"],
 		order_by="project, sequence_id",
 	):
-		if week_bounds(row.project, row.livestock_week)[1] >= cutoff or _awaits_move(row):
+		try:
+			if week_bounds(row.project, row.livestock_week)[1] >= cutoff or _awaits_move(row):
+				continue
+		except Exception:
+			# e.g. a batch Project without a placement date: skip it, keep closing the others
+			frappe.log_error(title=f"Livestock: could not check week card {row.name}")
 			continue
 		if _try_close(row.name):
 			closed.append(row.name)

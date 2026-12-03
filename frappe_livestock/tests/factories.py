@@ -205,7 +205,7 @@ def run_to_selling(qty: int, placement_date: str, grow_on: str, sell_on: str) ->
 	"""
 	receipt = receive_chicks(qty, placement_date)
 	code = frappe.db.get_value(
-		"Purchase Receipt Item", {"parent": receipt, "item_code": "T-Day-Old Chick"}, "project"
+		"Purchase Receipt Item", {"parent": receipt, "project": ["is", "set"]}, "project"
 	)
 	for on in (grow_on, sell_on):
 		with freeze_time(f"{on} 12:00:00"):
