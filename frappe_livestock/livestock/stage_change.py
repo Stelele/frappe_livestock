@@ -164,6 +164,9 @@ def _manufacture_entry(batch, tpl, stage, wo, posting_date, target, location):
 	entry = frappe.get_doc(make_stock_entry(wo.name, "Manufacture", qty=wo.qty))
 	entry.set_posting_time = 1
 	entry.posting_date = posting_date
+	if getdate(posting_date) < getdate(today()):
+		# a backdated move happened by the end of its day: count everything in the slot that day
+		entry.posting_time = "23:59:59"
 	code, template = batch.name, tpl.name
 	for row in entry.items:
 		if row.is_finished_item:

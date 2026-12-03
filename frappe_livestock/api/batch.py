@@ -36,7 +36,11 @@ def livestock_ui(bootinfo) -> None:
 @frappe.whitelist()
 def active_batches() -> list[dict]:
 	_require(ROLES)
-	return purchases.active_batches(_company())
+	return [
+		row
+		for row in purchases.active_batches(_company())
+		if frappe.has_permission("Project", "read", row["project"])
+	]
 
 
 @frappe.whitelist()
@@ -128,7 +132,10 @@ def batch_overview(project: str) -> dict:
 	_require_project(project, "read")
 	on = today()
 	metrics = batch_metrics(project, on)
-	weeks = week_cards.week_summaries(project, on, _template_weeks(metrics["template"]))
+	weeks = [
+		_readable_week(week)
+		for week in week_cards.week_summaries(project, on, _template_weeks(metrics["template"]))
+	]
 	move = stage_change.move_preview(project, on) if metrics["status"] == "Growing" else None
 	currency = frappe.get_cached_value(
 		"Company", frappe.db.get_value("Project", project, "company"), "default_currency"
@@ -160,7 +167,7 @@ def batch_overview(project: str) -> dict:
 				"current": week["week"] == metrics["week"] and week["status"] == "Open",
 				"progress": _progress(week["tasks_done"], week["tasks_total"]),
 			}
-			for week in map(_readable_week, weeks)
+			for week in weeks
 		],
 	}
 	return {
