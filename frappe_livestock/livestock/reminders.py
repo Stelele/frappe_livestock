@@ -72,6 +72,10 @@ def _recipients() -> list[str]:
 	)
 
 
+def _escape_like(text: str) -> str:
+	return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def _already_sent(user: str, project: str) -> bool:
 	return bool(
 		frappe.db.exists(
@@ -80,7 +84,7 @@ def _already_sent(user: str, project: str) -> bool:
 				"for_user": user,
 				"document_type": "Project",
 				"document_name": project,
-				"subject": ["like", f"%{project}: move to %"],
+				"subject": ["like", f"%{_escape_like(project)}: move to %"],
 				"creation": [">=", f"{nowdate()} 00:00:00"],
 			},
 		)

@@ -6,25 +6,25 @@
 	</div>
 	<div class="lv-move-facts">
 		<div class="lv-stat">
-			<div class="lv-stat-label">{{ _("Birds moving") }}</div>
-			<div class="lv-stat-value">{{ count(move.alive) }}</div>
+			<div class="lv-stat-label">{{ _("Birds moving") | e }}</div>
+			<div class="lv-stat-value">{{ count(move.alive) | e }}</div>
 		</div>
 		<div class="lv-stat">
-			<div class="lv-stat-label">{{ _("Deaths this stage") }}</div>
-			<div class="lv-stat-value">{{ count(move.stage_deaths) }}</div>
-			<div class="lv-stat-sub">{{ _("booked as the stage's loss") }}</div>
+			<div class="lv-stat-label">{{ _("Deaths this stage") | e }}</div>
+			<div class="lv-stat-value">{{ count(move.stage_deaths) | e }}</div>
+			<div class="lv-stat-sub">{{ _("booked as the stage's loss") | e }}</div>
 		</div>
 	</div>
 	<div class="lv-move-inputs">
-		<div class="lv-stat-label">{{ _("Feed and medicine used up") }}</div>
+		<div class="lv-stat-label">{{ _("Feed and medicine used up") | e }}</div>
 		{% if move.inputs %}
 		<ul class="lv-list">
 			{% for row in move.inputs %}
-			<li><span>{{ row.item_code | e }}</span><span>{{ count(row.qty) }} {{ row.uom | e }}</span></li>
+			<li><span>{{ row.item_code | e }}</span><span>{{ count(row.qty) | e }} {{ row.uom | e }}</span></li>
 			{% endfor %}
 		</ul>
 		{% else %}
-		<div class="text-muted">{{ _("None in the house") }}</div>
+		<div class="text-muted">{{ _("None in the house") | e }}</div>
 		{% endif %}
 	</div>
 </div>

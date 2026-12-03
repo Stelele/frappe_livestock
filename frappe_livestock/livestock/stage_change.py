@@ -27,7 +27,7 @@ def expected_date(placement, stage) -> str:
 	return add_days(getdate(placement), cint(stage.end_week) * 7 - 1)
 
 
-def due_batches(today: str) -> list[dict]:
+def due_batches(on_date: str) -> list[dict]:
 	due = []
 	for project in frappe.get_all(
 		"Project",
@@ -41,7 +41,7 @@ def due_batches(today: str) -> list[dict]:
 			continue
 		stage = stages[idx]
 		expected = expected_date(project.livestock_placement_date, stage)
-		if getdate(today) < getdate(expected):
+		if getdate(on_date) < getdate(expected):
 			continue
 		next_role = stages[idx + 1].house_role if idx + 1 < len(stages) else None
 		due.append(
@@ -320,13 +320,13 @@ def refuse_stage_cancel(doc, method=None):
 		frappe.throw(_("Stage moves can't be undone by cancelling; contact your administrator."))
 
 
-def move_preview(project: str, today: str) -> dict | None:
+def move_preview(project: str, on_date: str) -> dict | None:
 	"""What confirming the batch's due move would book, or None when no move is due.
 
 	`alive` is the stage's birds less its logged deaths; `stage_deaths` is the loss the move books;
 	`inputs` are the feed and medicine in the batch's slot that the move consumes.
 	"""
-	due = next((d for d in due_batches(today) if d["project"] == project), None)
+	due = next((d for d in due_batches(on_date) if d["project"] == project), None)
 	if not due:
 		return None
 	batch = frappe.db.get_value("Project", project, ["company", "livestock_template"], as_dict=True)

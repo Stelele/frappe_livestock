@@ -124,6 +124,48 @@ class TestMetrics(ERPNextTestSuite):
 		self.assertEqual(m["cost_to_date"], 700)
 		self.assertEqual((m["stage_label"], m["deaths"], m["alive"]), ("T-Broiler Grower", 0, 500))
 
+	def test_order_invoiced_receipt_is_not_double_counted(self):
+		"""PO -> receipt and PO -> invoice (not via the receipt): the feed is counted once."""
+		from erpnext.buying.doctype.purchase_order.purchase_order import (
+			make_purchase_invoice,
+			make_purchase_receipt,
+		)
+
+		receive_chicks(500, "2026-12-01", rate=1.0)
+		with freeze_time("2026-12-10 12:00:00"):
+			po = frappe.get_doc(
+				{
+					"doctype": "Purchase Order",
+					"company": self.setup["company"],
+					"supplier": self.setup["supplier"],
+					"transaction_date": "2026-12-10",
+					"schedule_date": "2026-12-10",
+					"items": [
+						{
+							"item_code": "T-Feed",
+							"qty": 10,
+							"rate": 20,
+							"project": CODE,
+							"schedule_date": "2026-12-10",
+							"warehouse": self.setup["brooder_slots"][0],
+						}
+					],
+				}
+			)
+			po.insert()
+			po.submit()
+			pr = make_purchase_receipt(po.name)
+			pr.items[0].project = CODE
+			pr.insert()
+			pr.submit()
+			pi = make_purchase_invoice(po.name)
+			pi.items[0].project = CODE
+			pi.items[0].pr_detail = None
+			pi.items[0].purchase_receipt = None
+			pi.insert()
+			pi.submit()
+		self.assertEqual(batch_metrics(CODE)["cost_to_date"], 700)
+
 	def _to_selling(self, qty=500, deaths=3):
 		receive_chicks(qty, "2026-12-01", rate=1.0)
 		self._card_deaths(deaths, "2026-12-03")
