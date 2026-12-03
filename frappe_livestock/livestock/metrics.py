@@ -81,7 +81,8 @@ def _cost(project: str) -> float:
 	uninvoiced = frappe.db.sql(
 		"""
 		select coalesce(sum(
-			r.base_net_amount * greatest(1 - coalesce(b.billed_qty, 0) / nullif(r.qty, 0), 0)
+			r.base_net_amount * case when r.qty = 0 then 1
+				else greatest(1 - coalesce(b.billed_qty, 0) / r.qty, 0) end
 		), 0)
 		from `tabPurchase Receipt Item` r
 		join `tabPurchase Receipt` p on p.name = r.parent
