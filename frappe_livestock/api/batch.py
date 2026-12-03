@@ -267,7 +267,10 @@ def week_checklist(card: str) -> dict:
 	return {
 		"html": frappe.render_template(
 			"frappe_livestock/templates/livestock/week_tasks.html",
-			{"tasks": doc.livestock_week_tasks, "editable": doc.docstatus == 0},
+			{
+				"tasks": doc.livestock_week_tasks,
+				"editable": doc.docstatus == 0 and frappe.has_permission("Job Card", "write", doc.name),
+			},
 		)
 	}
 

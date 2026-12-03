@@ -87,11 +87,17 @@ def _cost(project: str) -> float:
 		from `tabPurchase Receipt Item` r
 		join `tabPurchase Receipt` p on p.name = r.parent
 		left join (
-			select pi.pr_detail, sum(pi.qty) as billed_qty from `tabPurchase Invoice Item` pi
+			-- an invoice row bills a receipt row through its receipt link, or (raised from the order)
+			-- through the order line the receipt row came from
+			select coalesce(nullif(pi.pr_detail, ''), rr.name) as receipt_row, sum(pi.qty) as billed_qty
+			from `tabPurchase Invoice Item` pi
 			join `tabPurchase Invoice` pinv on pinv.name = pi.parent
-			where pinv.docstatus = 1 and pi.pr_detail is not null and pi.pr_detail != ''
-			group by pi.pr_detail
-		) b on b.pr_detail = r.name
+			left join `tabPurchase Receipt Item` rr
+				on (pi.pr_detail is null or pi.pr_detail = '')
+				and rr.purchase_order_item = pi.po_detail and rr.docstatus = 1
+			where pinv.docstatus = 1
+			group by receipt_row
+		) b on b.receipt_row = r.name
 		where p.docstatus = 1 and r.project = %s
 		""",
 		project,
