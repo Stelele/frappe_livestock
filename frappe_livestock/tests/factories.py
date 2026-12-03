@@ -12,7 +12,10 @@ def _company():
 	# the test bootstrap sets no default company, so fall back to its standard one
 	if frappe.db.exists("Company", "_Test Company"):
 		return "_Test Company"
-	return frappe.db.get_value("Company", {}, "name")
+	company = frappe.db.get_value("Company", {}, "name")
+	if not company:
+		raise AssertionError("livestock factories need at least one Company on the test site")
+	return company
 
 
 def _ensure(doctype, name, **values):
