@@ -162,6 +162,7 @@ def batch_overview(project: str) -> dict:
 		"weeks": weeks,
 		"move": move,
 		"can_move": can_move,
+		"active": context["active"],
 		"html": frappe.render_template("frappe_livestock/templates/livestock/batch_overview.html", context),
 		"move_html": move
 		and frappe.render_template(

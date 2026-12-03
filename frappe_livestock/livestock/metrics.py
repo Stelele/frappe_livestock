@@ -127,7 +127,7 @@ def batch_metrics(project: str, as_of: str | None = None) -> dict:
 
 	deaths = _card_deaths(project) + (_selling_deaths(project, final_item) if final_item else 0)
 	sold, revenue = _sales(project, final_item) if final_item else (0.0, 0.0)
-	alive = placed - deaths - cint(sold)
+	alive = max(placed - deaths - sold, 0)
 	cost = _cost(project)
 	return {
 		"code": batch.name,
@@ -141,7 +141,7 @@ def batch_metrics(project: str, as_of: str | None = None) -> dict:
 		"placed": placed,
 		"deaths": deaths,
 		"alive": alive,
-		"sold": cint(sold),
+		"sold": sold,
 		"cost_to_date": cost,
 		"cost_per_bird": round(cost / alive, 2) if alive > 0 else 0,
 		"est_mortality_loss": round(deaths * cost / placed, 2) if placed else 0,

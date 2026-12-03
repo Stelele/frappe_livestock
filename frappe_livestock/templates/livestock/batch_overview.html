@@ -2,7 +2,7 @@
 	<div class="lv-batch-head">
 		<div class="lv-batch-title">
 			<span class="lv-batch-code">{{ m.code | e }}</span>
-			<span class="indicator-pill {{ status_colour }}">{{ _(m.status) }}</span>
+			<span class="indicator-pill {{ status_colour }}">{{ _(m.status) | e }}</span>
 		</div>
 		<div class="lv-batch-meta">
 			<span>{{ _("Week {0}").format(m.week) }} · {{ _("day {0}").format(m.age_days) }}</span>
@@ -46,7 +46,7 @@
 			<div class="lv-stat-value">{{ count(m.deaths) }}</div>
 			<div class="lv-stat-sub">
 				{% if m.placed %}{{ "%.1f" | format(m.deaths * 100.0 / m.placed) }}%{% endif %}
-				{% if m.sold %} · {{ _("{0} sold").format(m.sold) }}{% endif %}
+				{% if m.sold %} · {{ _("{0} sold").format(count(m.sold)) }}{% endif %}
 			</div>
 		</div>
 		<div class="lv-stat">
@@ -69,7 +69,7 @@
 				<span class="lv-week-no">{{ _("Week {0}").format(w.week) }}</span>
 				<span class="lv-week-dates">{{ w.dates }}</span>
 			</div>
-			<span class="indicator-pill {{ w.colour }} lv-week-status">{{ _(w.status) }}</span>
+			<span class="indicator-pill {{ w.colour }} lv-week-status">{{ _(w.status) | e }}</span>
 			<div class="lv-week-tasks">
 				{% if w.tasks_total %}
 				<div class="lv-progress" role="progressbar" aria-valuemin="0" aria-valuemax="{{ w.tasks_total }}" aria-valuenow="{{ w.tasks_done }}">

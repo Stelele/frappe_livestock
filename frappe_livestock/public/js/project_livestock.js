@@ -40,8 +40,7 @@ frappe.ui.form.on("Project", {
 			if (action === "move") livestock_confirm_move(frm);
 		});
 
-		const active = ["Growing", "Selling"].includes(overview.status);
-		if (active) {
+		if (overview.active) {
 			frm.add_custom_button(__("Log mortality"), () =>
 				livestock_log_mortality(frm)
 			).addClass("btn-primary");
@@ -110,14 +109,16 @@ function livestock_log_mortality(frm) {
 }
 
 async function livestock_confirm_move(frm) {
+	const project = frm.doc.name;
 	// the batch view may be minutes old: the dialog confirms what is due now
 	let overview;
 	try {
-		overview = await frappe.xcall(`${LV_API}.batch_overview`, { project: frm.doc.name });
+		overview = await frappe.xcall(`${LV_API}.batch_overview`, { project });
 	} catch (error) {
 		frappe.show_alert({ message: __("Could not load the move."), indicator: "red" });
 		return;
 	}
+	if (!overview || overview.code !== frm.doc.name) return;
 	const move = overview.move;
 	if (!move) {
 		frappe.show_alert({ message: __("No move is due for this batch."), indicator: "orange" });
@@ -154,7 +155,7 @@ async function livestock_confirm_move(frm) {
 			dialog.disable_primary_action();
 			try {
 				await frappe.xcall(`${LV_API}.confirm_stage_change`, {
-					project: frm.doc.name,
+					project,
 					posting_date: values.posting_date,
 					slot: values.slot || null,
 				});

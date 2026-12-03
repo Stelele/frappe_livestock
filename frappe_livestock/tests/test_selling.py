@@ -320,3 +320,11 @@ class TestSelling(ERPNextTestSuite):
 				selling.stamp_project(si)
 		picked = [(row.batch_no, row.qty) for row in si.items if row.batch_no]
 		self.assertEqual(picked, [(f"{CODE}-S2", 95), (f"{SECOND}-S2", 5)])
+
+	def test_template_without_stages_is_rejected(self):
+		run_to_selling(300, "2026-12-02", "2026-12-30", "2027-01-20")
+		tpl = frappe.get_doc("Livestock Template", frappe.db.get_value("Project", CODE, "livestock_template"))
+		tpl.stages = []
+		with patch.object(selling.frappe, "get_cached_doc", return_value=tpl):
+			with self.assertRaises(frappe.ValidationError):
+				selling._selling_context(CODE)

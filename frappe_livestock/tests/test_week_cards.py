@@ -160,3 +160,14 @@ class TestWeekCards(ERPNextTestSuite):
 		self.assertFalse(frappe.get_doc("Job Card", stuck).time_logs)
 		self.assertEqual(frappe.db.count("Error Log"), errors + 1)
 		self.assertTrue(frappe.db.exists("Error Log", {"method": ["like", f"%{stuck}%"]}))
+
+	def test_card_without_project_does_not_abort_sweep(self):
+		receive_chicks(500, "2026-12-01")
+		receive_chicks(300, "2026-12-01")
+		orphan, other = self._card(CODE, 1), self._card(f"{CODE}-2", 1)
+		frappe.db.set_value("Job Card", orphan, "project", None)
+
+		closed = close_elapsed_cards("2026-12-09")
+
+		self.assertEqual(closed, [other])
+		self.assertEqual(frappe.db.get_value("Job Card", orphan, "docstatus"), 0)
