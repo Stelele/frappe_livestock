@@ -136,6 +136,8 @@ def _selling_context(project: str):
 	if status != "Selling":
 		frappe.throw(_("Batch {0} is not selling").format(project))
 	tpl = frappe.get_cached_doc("Livestock Template", template)
+	if not tpl.stages:
+		frappe.throw(_("Template {0} has no stages").format(tpl.name))
 	final_item = tpl.stages[-1].stage_item
 	return tpl, final_item, stage_batch_id(project, final_item, tpl.name)
 

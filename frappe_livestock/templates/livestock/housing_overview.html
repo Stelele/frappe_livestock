@@ -14,7 +14,7 @@
 			<a class="lv-slot lv-slot-busy" href="/app/project/{{ slot.occupied_by | urlencode }}">
 				<div class="lv-slot-name">{{ slot.label | e }}</div>
 				<div class="lv-slot-batch">{{ slot.occupied_by | e }}</div>
-				<span class="indicator-pill {{ slot.colour }}">{{ _(slot.batch_status or "Occupied") }}</span>
+				<span class="indicator-pill {{ slot.colour }}">{{ _(slot.batch_status or "Occupied") | e }}</span>
 			</a>
 			{% elif slot.occupied %}
 			<div class="lv-slot lv-slot-busy">

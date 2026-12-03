@@ -135,7 +135,7 @@ Livestock Template: "Broiler"
 
 ### 6.3 Livestock Settings (single)
 
-Company, default template, WIP behaviour, days-overdue before nagging, roles allowed to confirm.
+Company, WIP behaviour, days-overdue before nagging. The roles allowed to use the app and to confirm moves are fixed in code, not settings.
 
 ---
 

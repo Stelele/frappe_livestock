@@ -143,7 +143,7 @@ def close_elapsed_cards(today: str, project: str | None = None) -> list[str]:
 	"""
 	cutoff = get_datetime(getdate(today))
 	closed = []
-	filters = {"docstatus": 0, "livestock_week": [">", 0]}
+	filters = {"docstatus": 0, "livestock_week": [">", 0], "project": ["is", "set"]}
 	if project:
 		filters["project"] = project
 	for row in frappe.get_all(
