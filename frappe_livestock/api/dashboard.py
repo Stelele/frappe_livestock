@@ -6,19 +6,21 @@ and money is in company currency, rounded to 2 decimals.
 """
 
 import re
-from datetime import date
+from bisect import bisect_right
+from datetime import date, timedelta
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, cint, date_diff, flt, getdate, today
+from frappe.utils import add_days, add_months, cint, date_diff, flt, getdate, today
 
 from frappe_livestock.api.batch import _readable_week, _template_weeks
 from frappe_livestock.livestock import history, stage_change, week_cards
-from frappe_livestock.livestock.metrics import batch_metrics, daily_flows, period_flows
+from frappe_livestock.livestock.metrics import batch_metrics, cost_as_of, daily_flows, period_flows
 from frappe_livestock.livestock.reminders import reminder_days_setting
 
 ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 NO_FLOWS = {"deaths": 0, "sold": 0, "revenue": 0, "inputs_bought": 0}
+GROUPINGS = ("day", "week", "month", "quarter")
 
 
 def _iso(value) -> str | None:
@@ -112,8 +114,9 @@ def _batch_object(project: str, period: dict, flows: dict, due_moves: dict | Non
 	}
 
 
-def _batch_names(company: str, period: dict) -> list[str]:
-	"""Batches of `company` on the farm at any time in the period (spec §4.4) that the user may read."""
+def _batch_rows(company: str, period: dict, fields: list[str] | None = None) -> list:
+	"""Batches of `company` on the farm at any time in the period (spec §4.4) that the user may read,
+	oldest placement first."""
 	if not frappe.has_permission("Project", "read"):
 		return []
 	return frappe.get_list(
@@ -128,9 +131,14 @@ def _batch_names(company: str, period: dict) -> list[str]:
 			["livestock_ended_on", "is", "not set"],
 			["livestock_ended_on", ">=", period["from_date"]],
 		],
-		pluck="name",
+		fields=fields or ["name"],
 		order_by="livestock_placement_date asc, name asc",
 	)
+
+
+def _batch_names(company: str, period: dict) -> list[str]:
+	"""Names of `_batch_rows`."""
+	return [row.name for row in _batch_rows(company, period)]
 
 
 @frappe.whitelist(methods=["GET"])
@@ -234,4 +242,274 @@ def batch_detail(batch: str, from_date: str, to_date: str) -> dict:
 			entry["ended_on"],
 			period,
 		),
+	}
+
+
+def _bucket_start(day: date, grouping: str) -> date:
+	"""The first date of the chart bucket holding `day`: weeks start on Sunday."""
+	if grouping == "week":
+		return day - timedelta(days=(day.weekday() + 1) % 7)
+	if grouping == "month":
+		return day.replace(day=1)
+	if grouping == "quarter":
+		return day.replace(month=(day.month - 1) // 3 * 3 + 1, day=1)
+	return day
+
+
+def _buckets(period: dict, grouping: str) -> list[tuple[date, date]]:
+	"""(first date, last date) of every bucket the range touches; the first may start before it."""
+	start, end = _bucket_start(getdate(period["from_date"]), grouping), getdate(period["to_date"])
+	buckets = []
+	while start <= end:
+		if grouping == "day":
+			following = start + timedelta(days=1)
+		elif grouping == "week":
+			following = start + timedelta(days=7)
+		else:
+			following = getdate(add_months(start, 1 if grouping == "month" else 3))
+		buckets.append((start, following - timedelta(days=1)))
+		start = following
+	return buckets
+
+
+def _in_period(row, period: dict) -> bool:
+	"""Spec §4.4 for a row of `_batch_rows`."""
+	return str(row.livestock_placement_date) <= period["to_date"] and (
+		not row.livestock_ended_on or str(row.livestock_ended_on) >= period["from_date"]
+	)
+
+
+class _Farm:
+	"""The company's batches over a window of dates, loaded in a fixed number of queries, so farm-wide
+	snapshots on any day of the window are worked out in memory.
+
+	A batch counts on a day when its status then is Growing or Selling: the Project's own status from
+	today on (as the desk shows it), rebuilt from its stays before. Its birds alive are placed minus
+	deaths and birds sold up to that day.
+	"""
+
+	def __init__(self, rows: list, to_date: str):
+		self.rows = rows
+		self.today = getdate(today())
+		names = [row.name for row in rows]
+		self.stays = history._stays_of(names)
+		start = min((row.livestock_placement_date for row in rows), default=to_date)
+		self.days = daily_flows(names, start, to_date)
+		self.losses = {}
+		for project, days in self.days.items():
+			dates, running, totals = sorted(days), 0, []
+			for on in dates:
+				running += cint(days[on]["deaths"]) + cint(days[on]["sold"])
+				totals.append(running)
+			self.losses[project] = (dates, totals)
+
+	def _status(self, row, day: date) -> str | None:
+		if getdate(row.livestock_placement_date) > day:
+			return None
+		if day >= self.today:
+			return row.livestock_status
+		return history._status(row, self.stays.get(row.name, []), day)
+
+	def active(self, day) -> list:
+		day = getdate(day)
+		return [row for row in self.rows if self._status(row, day) in ("Growing", "Selling")]
+
+	def alive(self, day) -> int:
+		day = getdate(day)
+		alive = 0
+		for row in self.active(day):
+			dates, totals = self.losses.get(row.name, ([], []))
+			at = bisect_right(dates, str(day))
+			alive += max(cint(row.livestock_placed_qty) - (totals[at - 1] if at else 0), 0)
+		return alive
+
+
+def _range_cards(company: str, farm: _Farm, period: dict) -> tuple[dict, dict]:
+	"""The §6.1 card values for one range (§4.3 figures and `profit_completed` left out), and the
+	side occupancy as of its end."""
+	rows = [row for row in farm.rows if _in_period(row, period)]
+	flows = period_flows([row.name for row in rows], period["from_date"], period["to_date"])
+
+	def total(key):
+		return sum(flt(f[key]) for f in flows.values())
+
+	placed = sum(
+		cint(row.livestock_placed_qty)
+		for row in rows
+		if period["from_date"] <= str(row.livestock_placement_date) <= period["to_date"]
+	)
+	deaths = cint(total("deaths"))
+	base = farm.alive(add_days(period["from_date"], -1)) + placed
+	occupied = history.occupancy(company, period["as_of"])
+	cards = {
+		"placed": placed,
+		"deaths": deaths,
+		"mortality_pct": round(deaths * 100 / base, 1) if base else 0,
+		"sold": cint(total("sold")),
+		"revenue": _money(total("revenue")),
+		"inputs_bought": _money(total("inputs_bought")),
+		"alive": farm.alive(period["as_of"]),
+		"active_batches": len(farm.active(period["as_of"])),
+		"sides_occupied": sum(1 for batch in occupied.values() if batch),
+	}
+	return cards, occupied
+
+
+def _profit_completed(farm: _Farm, period: dict) -> float:
+	"""Whole-life profit of the batches that ended in the period (spec §6.1)."""
+	ended = [
+		row
+		for row in farm.rows
+		if row.livestock_ended_on and period["from_date"] <= str(row.livestock_ended_on) <= period["to_date"]
+	]
+	if not ended:
+		return 0
+	names = [row.name for row in ended]
+	start = min(row.livestock_placement_date for row in ended)
+	# no cut-off: every document of the batch, as `batch_metrics` takes a finished batch's profit
+	revenue = sum(f["revenue"] for f in period_flows(names, start, "9999-12-31").values())
+	return _money(revenue - sum(cost_as_of(names, None).values()))
+
+
+def _charts(farm: _Farm, period: dict, grouping: str) -> dict:
+	"""Zero-filled series per bucket over the range; `alive` at each bucket's end (never past `as_of`)."""
+	buckets = _buckets(period, grouping)
+	totals = {
+		start: {"deaths": 0, "sold": 0, "revenue": 0.0, "inputs_bought": 0.0} for start, _end in buckets
+	}
+	names = {row.name for row in farm.rows if _in_period(row, period)}
+	for project, days in farm.days.items():
+		if project not in names:
+			continue
+		for on, moved in days.items():
+			if period["from_date"] <= on <= period["to_date"]:
+				bucket = totals[_bucket_start(getdate(on), grouping)]
+				for key in bucket:
+					bucket[key] += moved[key]
+	as_of = getdate(period["as_of"])
+	return {
+		"deaths": [{"period": str(start), "value": cint(totals[start]["deaths"])} for start, _end in buckets],
+		"sold": [
+			{
+				"period": str(start),
+				"qty": cint(totals[start]["sold"]),
+				"revenue": _money(totals[start]["revenue"]),
+			}
+			for start, _end in buckets
+		],
+		"inputs": [
+			{"period": str(start), "amount": _money(totals[start]["inputs_bought"])}
+			for start, _end in buckets
+		],
+		"alive": [{"period": str(start), "value": farm.alive(min(end, as_of))} for start, end in buckets],
+	}
+
+
+def _housing(company: str, occupied: dict, period: dict) -> list[dict]:
+	"""Each house (in the desk's order) with its sides, the batch holding each as of the period's end,
+	and the days an empty side has rested (None for a past period, spec §4.3)."""
+	houses = frappe.get_all(
+		"Warehouse",
+		filters={"livestock_house_role": ["is", "set"], "company": company, "is_group": 1},
+		fields=["name", "livestock_house_role"],
+		order_by="name",
+	)
+	sides = {}
+	if houses:
+		for side in frappe.get_all(
+			"Warehouse",
+			filters={"parent_warehouse": ["in", [h.name for h in houses]], "is_group": 0, "company": company},
+			fields=["name", "parent_warehouse", "livestock_last_emptied_on"],
+			order_by="name",
+		):
+			sides.setdefault(side.parent_warehouse, []).append(side)
+	on = today()
+
+	def side_row(side):
+		batch = occupied.get(side.name)
+		emptied = side.livestock_last_emptied_on
+		rested = date_diff(on, emptied) if emptied and not batch and not period["is_past"] else None
+		return {"side": side.name, "batch": batch, "resting_days": rested}
+
+	return [
+		{
+			"house": house.name,
+			"role": house.livestock_house_role,
+			"sides": [side_row(side) for side in sides.get(house.name, [])],
+		}
+		for house in houses
+	]
+
+
+@frappe.whitelist(methods=["GET"])
+def farm_overview(
+	company: str,
+	from_date: str,
+	to_date: str,
+	prev_from_date: str | None = None,
+	prev_to_date: str | None = None,
+	grouping: str = "day",
+) -> dict:
+	"""The farm page: cards (with the previous range's figures), charts and housing (spec §6.1).
+
+	A fixed number of queries, however many batches, days or buckets.
+	"""
+	period = _period(from_date, to_date)
+	prev = _period(prev_from_date, prev_to_date) if prev_from_date or prev_to_date else None
+	if grouping not in GROUPINGS:
+		frappe.throw(_("Grouping must be one of {0}, not {1}").format(", ".join(GROUPINGS), grouping))
+	frappe.has_permission("Company", "read", company, throw=True)
+
+	ranges = [period, prev] if prev else [period]
+	# from the day before the earliest start: the birds alive then are mortality's base
+	window = {
+		"from_date": str(add_days(min(r["from_date"] for r in ranges), -1)),
+		"to_date": max(r["to_date"] for r in ranges),
+	}
+	rows = _batch_rows(
+		company,
+		window,
+		[
+			"name",
+			"livestock_status",
+			"livestock_template",
+			"livestock_placement_date",
+			"livestock_placed_qty",
+			"livestock_ended_on",
+		],
+	)
+	farm = _Farm(rows, window["to_date"])
+
+	values, occupied = _range_cards(company, farm, period)
+	values["profit_completed"] = _profit_completed(farm, period)
+	due_moves = _due_moves(period["as_of"], period["is_past"])
+	values["moves_due"] = (
+		None
+		if due_moves is None
+		else sum(1 for row in rows if _in_period(row, period) and row.name in due_moves)
+	)
+	before = _range_cards(company, farm, prev)[0] if prev else {}
+
+	cards = {key: {"value": value, "prev": before.get(key)} for key, value in values.items()}
+	cards["sides_occupied"]["total"] = len(occupied)
+	return {
+		"period": period,
+		"cards": {
+			key: cards[key]
+			for key in (
+				"placed",
+				"deaths",
+				"mortality_pct",
+				"sold",
+				"revenue",
+				"inputs_bought",
+				"profit_completed",
+				"alive",
+				"active_batches",
+				"sides_occupied",
+				"moves_due",
+			)
+		},
+		"charts": _charts(farm, period, grouping),
+		"housing": _housing(company, occupied, period),
 	}

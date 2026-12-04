@@ -6,6 +6,7 @@ from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sal
 from erpnext.tests.permission_test_utils import as_user, make_company_fenced_user, make_fenced_user
 from erpnext.tests.utils import ERPNextTestSuite
 from frappe.tests.classes.context_managers import freeze_time
+from frappe.utils import date_diff, getdate
 
 from frappe_livestock.api import dashboard
 from frappe_livestock.livestock import history, housing, selling, stage_change
@@ -155,11 +156,14 @@ class TestDashboardApi(ERPNextTestSuite):
 			mine = dashboard.batches_in_period(self.company, "2026-11-01", "2026-12-31")
 			detail = dashboard.batch_detail(CODE, "2026-11-01", "2026-12-31")
 			other = dashboard.batches_in_period(company, "2026-11-01", "2026-12-31")
+			overview = dashboard.farm_overview(self.company, "2026-11-01", "2026-12-31")
 
 		self.assertIn(CODE, self._codes(mine))
 		self.assertNotIn(theirs, self._codes(mine))
 		self.assertNotIn(theirs, json.dumps(mine))
 		self.assertNotIn(theirs, json.dumps(detail))
+		self.assertNotIn(theirs, json.dumps(overview))
+		self.assertEqual(overview["cards"]["placed"]["value"], 500)
 		# the other company does list it (the check above is not vacuous), and none of ours
 		self.assertIn(theirs, self._codes(other))
 		self.assertNotIn(CODE, self._codes(other))
@@ -340,3 +344,224 @@ class TestDashboardApi(ERPNextTestSuite):
 			frappe.ValidationError, dashboard.batches_in_period, self.company, "2026-12-05", "2026-12-01"
 		)
 		self.assertRaises(frappe.ValidationError, dashboard.batch_detail, CODE, "2026-13-01", "2026-12-31")
+
+	# farm_overview (spec §6.1)
+
+	def _sell_rest(self, qty, on):
+		with freeze_time(f"{on} 12:00:00"):
+			si = create_sales_invoice(
+				company=self.company,
+				item_code="T-Broiler",
+				qty=qty,
+				rate=5,
+				warehouse=self.setup["selling_warehouse"],
+				update_stock=1,
+				posting_date=on,
+				use_serial_batch_fields=1,
+				do_not_save=True,
+			)
+			si.items[0].batch_no = f"{CODE}-S2"
+			si.insert(ignore_permissions=True)
+			si.submit()
+
+	def _values(self, cards, key):
+		return {name: card[key] for name, card in cards.items()}
+
+	def test_overview_cards_and_prev(self):
+		self._seed()
+		with freeze_time("2027-01-25 12:00:00"):
+			result = dashboard.farm_overview(
+				self.company, "2027-01-15", "2027-01-31", "2026-12-01", "2026-12-31"
+			)
+			alone = dashboard.farm_overview(self.company, "2027-01-15", "2027-01-31")
+
+		self.assertEqual(
+			result["period"],
+			{"from_date": "2027-01-15", "to_date": "2027-01-31", "as_of": "2027-01-25", "is_past": False},
+		)
+		cards = result["cards"]
+		self.assertEqual(
+			self._values(cards, "value"),
+			{
+				"placed": 0,
+				"deaths": 2,
+				# 2 deaths of the 497 alive on 01-14
+				"mortality_pct": 0.4,
+				"sold": 100,
+				"revenue": 500,
+				"inputs_bought": 0,
+				"profit_completed": 0,
+				"alive": 395,
+				"active_batches": 1,
+				# the Selling batch still holds its grow side
+				"sides_occupied": 1,
+				"moves_due": 0,
+			},
+		)
+		self.assertEqual(
+			self._values(cards, "prev"),
+			{
+				"placed": 500,
+				"deaths": 3,
+				"mortality_pct": 0.6,
+				"sold": 0,
+				"revenue": 0,
+				"inputs_bought": 0,
+				"profit_completed": None,
+				"alive": 497,
+				"active_batches": 1,
+				"sides_occupied": 1,
+				"moves_due": None,
+			},
+		)
+		self.assertEqual(cards["sides_occupied"]["total"], 4)
+
+		self.assertEqual(self._values(alone["cards"], "value"), self._values(cards, "value"))
+		self.assertEqual(set(self._values(alone["cards"], "prev").values()), {None})
+		json.dumps(result)
+
+		# a past period has no moves due (spec §4.3)
+		with freeze_time("2027-01-25 12:00:00"):
+			past = dashboard.farm_overview(self.company, "2026-12-01", "2026-12-31")
+		self.assertIsNone(past["cards"]["moves_due"]["value"])
+
+	def test_moves_due_counts_the_company_batches_due(self):
+		receive_chicks(500, "2026-12-01", rate=1.0)
+		with freeze_time("2026-12-27 12:00:00"):
+			early = dashboard.farm_overview(self.company, "2026-12-27", "2027-01-02")
+		# the brooder move is due from 2026-12-28; another company's due batch is not ours
+		bare_batch("T-DASH-DUE", "2026-11-01", company=other_company())
+		with freeze_time("2026-12-28 12:00:00"):
+			due = dashboard.farm_overview(self.company, "2026-12-27", "2027-01-02")
+		self.assertEqual(early["cards"]["moves_due"], {"value": 0, "prev": None})
+		self.assertEqual(due["cards"]["moves_due"], {"value": 1, "prev": None})
+
+	def test_profit_completed_only_counts_batches_ended_in_period(self):
+		self._seed()
+		# selling the 395 left sells the batch out on 2027-01-23
+		self._sell_rest(395, "2027-01-23")
+		self.assertEqual(frappe.db.get_value("Project", CODE, "livestock_ended_on"), getdate("2027-01-23"))
+		# a batch running through January earns nothing for the card
+		bare_batch("T-DASH-RUN", "2026-12-15")
+
+		with freeze_time("2027-02-27 12:00:00"):
+			january = dashboard.farm_overview(self.company, "2027-01-01", "2027-01-31")
+			december = dashboard.farm_overview(self.company, "2026-12-01", "2026-12-31")
+			february = dashboard.farm_overview(self.company, "2027-02-01", "2027-02-28")
+
+		# whole-life revenue (100 + 395 birds at 5) less the 500 the chicks cost
+		self.assertEqual(january["cards"]["profit_completed"]["value"], 1975)
+		self.assertEqual(december["cards"]["profit_completed"]["value"], 0)
+		self.assertEqual(february["cards"]["profit_completed"]["value"], 0)
+
+	def test_charts_zero_filled_by_grouping(self):
+		self._seed()
+		with freeze_time("2027-01-25 12:00:00"):
+			weekly = dashboard.farm_overview(self.company, "2027-01-01", "2027-01-31", grouping="week")
+			daily = dashboard.farm_overview(self.company, "2027-01-01", "2027-01-31", grouping="day")
+			monthly = dashboard.farm_overview(self.company, "2027-01-01", "2027-01-31", grouping="month")
+			quarterly = dashboard.farm_overview(self.company, "2027-02-10", "2027-05-31", grouping="quarter")
+
+		charts = weekly["charts"]
+		# weeks start on Sunday; the first one is the Sunday on or before 2027-01-01
+		sundays = ["2026-12-27", "2027-01-03", "2027-01-10", "2027-01-17", "2027-01-24", "2027-01-31"]
+		self.assertEqual(
+			charts["deaths"], [{"period": s, "value": 2 if s == "2027-01-17" else 0} for s in sundays]
+		)
+		self.assertEqual(
+			charts["sold"],
+			[
+				{
+					"period": s,
+					"qty": 100 if s == "2027-01-17" else 0,
+					"revenue": 500 if s == "2027-01-17" else 0,
+				}
+				for s in sundays
+			],
+		)
+		self.assertEqual(charts["inputs"], [{"period": s, "amount": 0} for s in sundays])
+		# end of each week, never past today
+		self.assertEqual(
+			charts["alive"],
+			[{"period": s, "value": v} for s, v in zip(sundays, [497, 497, 497, 395, 395, 395], strict=True)],
+		)
+
+		self.assertEqual(len(daily["charts"]["deaths"]), 31)
+		self.assertEqual(daily["charts"]["deaths"][0]["period"], "2027-01-01")
+		by_day = {row["period"]: row["value"] for row in daily["charts"]["alive"]}
+		self.assertEqual((by_day["2027-01-21"], by_day["2027-01-22"], by_day["2027-01-31"]), (497, 395, 395))
+		self.assertEqual(monthly["charts"]["deaths"], [{"period": "2027-01-01", "value": 2}])
+		self.assertEqual(
+			[row["period"] for row in quarterly["charts"]["deaths"]], ["2027-01-01", "2027-04-01"]
+		)
+		json.dumps(weekly)
+
+	def test_unknown_grouping_refused(self):
+		self.assertRaises(
+			frappe.ValidationError,
+			dashboard.farm_overview,
+			self.company,
+			"2026-12-01",
+			"2026-12-31",
+			grouping="year",
+		)
+
+	def test_housing_past_period(self):
+		self._seed()
+		grow_side = history.stays(CODE)[1]["location"]
+		with freeze_time("2027-01-25 12:00:00"):
+			past = dashboard.farm_overview(self.company, "2027-01-01", "2027-01-20")
+			current = dashboard.farm_overview(self.company, "2027-01-25", "2027-01-31")
+
+		self.assertEqual(
+			[(h["house"], h["role"]) for h in past["housing"]],
+			[("T-Brooder House - _TC", "T-Brooder"), ("T-Grow House - _TC", "T-Grow House")],
+		)
+		self.assertEqual(
+			[[s["side"] for s in h["sides"]] for h in past["housing"]],
+			[sorted(self.setup["brooder_slots"]), sorted(self.setup["grow_slots"])],
+		)
+		sides = {s["side"]: s for h in past["housing"] for s in h["sides"]}
+		# Selling since 2027-01-19, the batch still holds its grow side
+		self.assertEqual(sides[grow_side]["batch"], CODE)
+		self.assertEqual({s["batch"] for side, s in sides.items() if side != grow_side}, {None})
+		self.assertEqual({s["resting_days"] for s in sides.values()}, {None})
+
+		sides = {s["side"]: s for h in current["housing"] for s in h["sides"]}
+		self.assertEqual((sides[grow_side]["batch"], sides[grow_side]["resting_days"]), (CODE, None))
+		for side, s in sides.items():
+			if side == grow_side:
+				continue
+			emptied = frappe.db.get_value("Warehouse", side, "livestock_last_emptied_on")
+			self.assertEqual(s["resting_days"], date_diff("2027-01-25", emptied))
+		# the brooder side the batch left on 2026-12-29
+		brooder_side = history.stays(CODE)[0]["location"]
+		self.assertEqual(sides[brooder_side]["resting_days"], 27)
+
+	def test_mortality_pct_empty_farm_is_zero(self):
+		with freeze_time("2026-12-04 12:00:00"):
+			result = dashboard.farm_overview(self.company, "2026-12-04", "2026-12-04", grouping="day")
+		self.assertEqual(result["cards"]["mortality_pct"]["value"], 0)
+		self.assertEqual((result["cards"]["alive"]["value"], result["cards"]["placed"]["value"]), (0, 0))
+
+	def _overview_queries(self, grouping):
+		with freeze_time("2026-12-31 12:00:00"):
+			with mock.patch.object(frappe.db, "sql", wraps=frappe.db.sql) as spy:
+				dashboard.farm_overview(
+					self.company, "2026-12-01", "2026-12-31", "2026-11-01", "2026-11-30", grouping
+				)
+			return spy.call_count
+
+	def test_overview_query_count_does_not_grow(self):
+		days = ("2026-12-01", "2026-12-02", "2026-12-03")
+		for day in days:
+			receive_chicks(100, day, rate=1.0)
+			for slot in self.setup["brooder_slots"]:
+				frappe.db.set_value("Warehouse", slot, "livestock_occupied_by", None)
+			if day == days[0]:
+				self._overview_queries("day")  # warm the caches
+				one = self._overview_queries("day")
+		three = self._overview_queries("day")
+		weekly = self._overview_queries("week")
+		self.assertEqual(one, three)
+		self.assertEqual(three, weekly)
