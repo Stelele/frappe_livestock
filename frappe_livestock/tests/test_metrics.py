@@ -5,17 +5,20 @@ from erpnext.accounts.doctype.pos_opening_entry.test_pos_opening_entry import cr
 from erpnext.accounts.doctype.pos_profile.test_pos_profile import make_pos_profile
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
 from erpnext.tests.utils import ERPNextTestSuite
-from frappe.tests.classes.context_managers import freeze_time
+from frappe.tests.classes.context_managers import change_settings, freeze_time
 
 from frappe_livestock.livestock import housing, selling, stage_change
-from frappe_livestock.livestock.metrics import batch_metrics
-from frappe_livestock.tests.factories import _item, make_broiler_setup, receive_chicks
+from frappe_livestock.livestock.metrics import batch_metrics, cost_as_of
+from frappe_livestock.tests.factories import _ensure, _item, make_broiler_setup, receive_chicks
 
 CODE = "T-BRL-2026-12-01"
 
 
 class TestMetrics(ERPNextTestSuite):
 	def setUp(self):
+		# Frappe caches each doctype's new-doc defaults per process, today's date included: a document
+		# built under one frozen date would hand that date to the next test's mapped invoice
+		frappe.local.new_doc_templates.clear()
 		self.setup = make_broiler_setup()
 		for slot in self.setup["brooder_slots"] + self.setup["grow_slots"]:
 			frappe.db.set_value(
@@ -113,6 +116,140 @@ class TestMetrics(ERPNextTestSuite):
 		self.assertEqual(m["age_days"], 52)
 		self.assertEqual(m["week"], 8)
 		self.assertEqual(m["location"], self.setup["selling_warehouse"])
+
+	def test_metrics_as_of_past_date(self):
+		receive_chicks(500, "2026-12-01", rate=1.0)
+		self._buy_feed("2026-12-10")
+		self._card_deaths(3, "2026-12-03")
+		self._confirm("2026-12-29")
+		self._confirm("2027-01-19")
+		with freeze_time("2027-01-22 12:00:00"):
+			selling.log_selling_mortality(CODE, 2, "2027-01-22", "heat")
+		self._sell(100)
+
+		m = batch_metrics(CODE, "2027-01-21")
+
+		# the sale and the selling death of the 22nd come after: only the card deaths count
+		self.assertEqual((m["sold"], m["revenue"], m["deaths"], m["alive"]), (0, 0, 3, 497))
+		self.assertEqual(m["cost_to_date"], 700)
+		self.assertEqual((m["status"], m["stage"], m["stage_label"]), ("Selling", "Selling", "Selling"))
+		self.assertEqual(m["location"], self.setup["selling_warehouse"])
+		self.assertIsNone(m["ended_on"])
+
+		before = batch_metrics(CODE, "2026-12-02")
+		# no deaths yet, no feed yet, still in its first stage in the brooder
+		self.assertEqual((before["deaths"], before["alive"], before["cost_to_date"]), (0, 500, 500))
+		self.assertEqual((before["status"], before["stage"]), ("Growing", "T-Broiler Grower"))
+		self.assertIn(before["location"], self.setup["brooder_slots"])
+
+		grow = batch_metrics(CODE, "2027-01-01")
+		self.assertEqual((grow["status"], grow["stage"]), ("Growing", "T-Broiler"))
+		self.assertIn(grow["location"], self.setup["grow_slots"])
+
+	def test_cost_counts_receipt_then_invoice_difference_on_invoice_date(self):
+		receive_chicks(500, "2026-12-01", rate=1.0)
+		with freeze_time("2026-12-02 12:00:00"):
+			receipt = frappe.get_doc(
+				{
+					"doctype": "Purchase Receipt",
+					"company": self.setup["company"],
+					"supplier": self.setup["supplier"],
+					"posting_date": "2026-12-02",
+					"set_posting_time": 1,
+					"items": [{"item_code": "T-Feed", "qty": 10, "rate": 10, "project": CODE}],
+				}
+			)
+			receipt.insert(ignore_permissions=True)
+			receipt.submit()
+		# the supplier bills more than the receipt said
+		with (
+			change_settings("Accounts Settings", over_billing_allowance=50),
+			freeze_time("2026-12-06 12:00:00"),
+		):
+			invoice = frappe.get_doc(
+				{
+					"doctype": "Purchase Invoice",
+					"company": self.setup["company"],
+					"supplier": self.setup["supplier"],
+					"posting_date": "2026-12-06",
+					"set_posting_time": 1,
+					"items": [
+						{
+							"item_code": "T-Feed",
+							"qty": 10,
+							"rate": 12,
+							"project": CODE,
+							"purchase_receipt": receipt.name,
+							"pr_detail": receipt.items[0].name,
+							"warehouse": receipt.items[0].warehouse,
+						}
+					],
+				}
+			)
+			invoice.insert(ignore_permissions=True)
+			invoice.submit()
+
+		# the chicks (500) count from placement; the feed at 100 from its receipt, at 120 once invoiced
+		self.assertEqual(cost_as_of([CODE], "2026-12-01"), {CODE: 500})
+		self.assertEqual(cost_as_of([CODE], "2026-12-04"), {CODE: 600})
+		self.assertEqual(cost_as_of([CODE], "2026-12-06"), {CODE: 620})
+		self.assertEqual(batch_metrics(CODE)["cost_to_date"], 620)
+
+	def _foreign_payable(self) -> tuple[str, str]:
+		"""(currency, payable account) in a currency other than the company's."""
+		company = self.setup["company"]
+		company_currency = frappe.get_cached_value("Company", company, "default_currency")
+		currency = "EUR" if company_currency == "USD" else "USD"
+		account = frappe.db.get_value(
+			"Account",
+			{"company": company, "account_type": "Payable", "is_group": 0, "account_currency": currency},
+		)
+		if not account:
+			creditors = frappe.get_cached_value("Company", company, "default_payable_account")
+			account = (
+				frappe.get_doc(
+					{
+						"doctype": "Account",
+						"account_name": f"T-Payable {currency}",
+						"company": company,
+						"parent_account": frappe.db.get_value("Account", creditors, "parent_account"),
+						"account_type": "Payable",
+						"account_currency": currency,
+					}
+				)
+				.insert(ignore_permissions=True)
+				.name
+			)
+		return currency, account
+
+	def test_foreign_currency_counts_in_company_currency(self):
+		receive_chicks(500, "2026-12-01", rate=1.0)
+		currency, payable = self._foreign_payable()
+		with freeze_time("2026-12-02 12:00:00"):
+			invoice = frappe.get_doc(
+				{
+					"doctype": "Purchase Invoice",
+					"company": self.setup["company"],
+					# a supplier of its own: a party keeps one billing currency
+					"supplier": _ensure(
+						"Supplier",
+						f"T-Supplier {currency}",
+						supplier_name=f"T-Supplier {currency}",
+						supplier_group="T-Supplier Group",
+					),
+					"posting_date": "2026-12-02",
+					"set_posting_time": 1,
+					"currency": currency,
+					"conversion_rate": 2,
+					"credit_to": payable,
+					"items": [{"item_code": "T-Feed", "qty": 10, "rate": 5, "project": CODE}],
+				}
+			)
+			invoice.insert(ignore_permissions=True)
+			invoice.submit()
+
+		self.assertEqual((invoice.net_total, invoice.base_net_total), (50, 100))
+		self.assertEqual(cost_as_of([CODE], "2026-12-02"), {CODE: 600})
 
 	def test_receipt_later_invoiced_is_not_double_counted(self):
 		receive_chicks(500, "2026-12-01", rate=1.0)

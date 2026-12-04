@@ -301,15 +301,57 @@ def is_image(file_url: str) -> bool:
 	return (file_url or "").lower().endswith(IMAGE_EXTENSIONS)
 
 
-def week_summaries(project: str, today: str, weeks: int) -> list[dict]:
-	"""One row per template week: its card, status, ticked tasks, deaths and attachments."""
+def _stage_ends(project: str) -> tuple[dict, dict]:
+	"""({work order: date of the move that ended its stage}, {work order: its last card's sequence})."""
+	moves = {
+		row.work_order: getdate(row.posting_date)
+		for row in frappe.get_all(
+			"Stock Entry",
+			filters={"project": project, "purpose": "Manufacture", "docstatus": 1},
+			fields=["work_order", "posting_date"],
+		)
+	}
+	last = {}
+	for row in frappe.get_all(
+		"Job Card",
+		filters={"project": project, "docstatus": ["<", 2]},
+		fields=["work_order", "sequence_id"],
+	):
+		last[row.work_order] = max(last.get(row.work_order, 0), cint(row.sequence_id))
+	return moves, last
+
+
+def _closed_on(card, end, moves: dict, last: dict):
+	"""When a closed card's week closed: its last day, or the move that ended its stage if earlier.
+
+	A stage's last week stays open until its move (`_awaits_move`), so it closes on the move.
+	"""
+	moved = moves.get(card.work_order)
+	if not moved:
+		return end.date()
+	if cint(card.sequence_id) == last.get(card.work_order):
+		return moved
+	return min(end.date(), moved)
+
+
+def week_summaries(project: str, today: str, weeks: int, as_of: str | None = None) -> list[dict]:
+	"""One row per template week: its card, status, ticked tasks, deaths and attachments.
+
+	With `as_of`, status is as of that date (a week closed after it reads Open), and `tasks_done` is
+	None when `as_of` is before `today`: ticks carry no date.
+	"""
+	on = getdate(as_of or today)
+	past = bool(as_of) and getdate(as_of) < getdate(today)
+	moves, last = _stage_ends(project) if as_of else ({}, {})
 	rows = []
 	for week in range(1, weeks + 1):
 		card = _week_card(project, week)
 		start, end = week_bounds(project, week)
-		if card and card.docstatus == 1:
+		if as_of and start > get_datetime(on):
+			status = "Upcoming"
+		elif card and card.docstatus == 1 and (not as_of or _closed_on(card, end, moves, last) <= on):
 			status = "Closed"
-		elif card and start <= get_datetime(getdate(today)):
+		elif card and start <= get_datetime(on):
 			status = "Open"
 		else:
 			status = "Upcoming"
@@ -321,7 +363,7 @@ def week_summaries(project: str, today: str, weeks: int) -> list[dict]:
 				"end": end.date(),
 				"card": card.name if card else None,
 				"status": status,
-				"tasks_done": sum(1 for t in tasks if t.done),
+				"tasks_done": None if past else sum(1 for t in tasks if t.done),
 				"tasks_total": len(tasks),
 				"deaths": deaths_in_card(card) if card else 0,
 				"attachments": _attachments(card.name) if card else [],

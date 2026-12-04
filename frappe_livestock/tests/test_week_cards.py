@@ -4,7 +4,13 @@ from erpnext.tests.utils import ERPNextTestSuite
 from frappe.tests.classes.context_managers import freeze_time
 from frappe.utils import get_datetime
 
-from frappe_livestock.livestock.week_cards import close_card, close_elapsed_cards, week_bounds
+from frappe_livestock.livestock import stage_change
+from frappe_livestock.livestock.week_cards import (
+	close_card,
+	close_elapsed_cards,
+	week_bounds,
+	week_summaries,
+)
 from frappe_livestock.tests.factories import make_broiler_setup, receive_chicks
 
 CODE = "T-BRL-2026-12-01"
@@ -190,3 +196,36 @@ class TestWeekCards(ERPNextTestSuite):
 
 		self.assertEqual(closed, [other])
 		self.assertEqual(frappe.db.get_value("Job Card", orphan, "docstatus"), 0)
+
+	def test_week_closed_after_as_of_shows_open(self):
+		receive_chicks(500, "2026-12-01")
+		close_card(self._card(CODE, 1))
+
+		weeks = week_summaries(CODE, "2026-12-10", 7, as_of="2026-12-05")
+
+		self.assertEqual((weeks[0]["status"], weeks[0]["tasks_done"]), ("Open", None))
+		self.assertEqual(weeks[1]["status"], "Upcoming")
+		# as of a later date (or today) the week reads closed, with its ticks
+		later = week_summaries(CODE, "2026-12-10", 7, as_of="2026-12-10")
+		self.assertEqual((later[0]["status"], later[0]["tasks_done"]), ("Closed", 0))
+		self.assertEqual(week_summaries(CODE, "2026-12-10", 7)[0]["status"], "Closed")
+
+	def test_week_close_rebuilt_from_stage_move(self):
+		receive_chicks(500, "2026-12-01")
+		with freeze_time("2026-12-16 12:00:00"):
+			stage_change.confirm(CODE, "2026-12-16")
+
+		weeks = week_summaries(CODE, "2026-12-20", 7, as_of="2026-12-16")
+
+		# the early move closed week 3 on its day; week 4 never started
+		self.assertEqual([w["status"] for w in weeks[:4]], ["Closed", "Closed", "Closed", "Upcoming"])
+
+	def test_stage_last_week_open_until_late_move(self):
+		receive_chicks(500, "2026-12-01")
+		with freeze_time("2026-12-31 12:00:00"):
+			stage_change.confirm(CODE, "2026-12-31")
+
+		weeks = week_summaries(CODE, "2026-12-31", 7, as_of="2026-12-30")
+
+		# week 4 ended on the 28th, but its card stayed open until the move on the 31st
+		self.assertEqual([w["status"] for w in weeks[:4]], ["Closed", "Closed", "Closed", "Open"])
