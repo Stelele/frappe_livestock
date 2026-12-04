@@ -49,23 +49,38 @@ def _period(from_date, to_date) -> dict:
 	return {"from_date": str(start), "to_date": str(end), "as_of": str(as_of), "is_past": as_of < on}
 
 
-def _move_due(project: str, as_of: str, is_past: bool):
-	"""None for a past period (spec §4.3), False when no move is due, else where to, since when, and
-	whether it is overdue by the stage reminder's rule (`reminders.notify_due`)."""
+def _due_moves(as_of: str, is_past: bool) -> dict | None:
+	"""{batch: its §6.2 `move_due`} for every batch whose move is due on `as_of`, in a fixed number of
+	queries; None for a past period (spec §4.3). Compute it once per request."""
 	if is_past:
 		return None
-	due = next((d for d in stage_change.due_batches(as_of) if d["project"] == project), None)
-	if not due:
-		return False
+	reminder_days = reminder_days_setting()
 	return {
-		"to": due["next_role"] or "Selling",
-		"due_on": _iso(due["expected_date"]),
-		"overdue": getdate(as_of) >= getdate(add_days(due["expected_date"], reminder_days_setting())),
+		due["project"]: {
+			"to": due["next_role"] or "Selling",
+			"due_on": _iso(due["expected_date"]),
+			# the stage reminder's rule (`reminders.notify_due`)
+			"overdue": getdate(as_of) >= getdate(add_days(due["expected_date"], reminder_days)),
+		}
+		for due in stage_change.due_batches(as_of, suggest_slots=False)
 	}
 
 
-def _batch_object(project: str, period: dict, flows: dict) -> dict:
-	"""One batch as §6.2 lists it. `flows` is `period_flows` over the period, keyed by batch."""
+def _move_due(project: str, as_of: str, is_past: bool, due_moves: dict | None = None):
+	"""None for a past period, False when no move is due, else {to, due_on, overdue}.
+
+	Pass `due_moves` (from `_due_moves`) when asking for many batches.
+	"""
+	if is_past:
+		return None
+	if due_moves is None:
+		due_moves = _due_moves(as_of, is_past)
+	return due_moves.get(project, False)
+
+
+def _batch_object(project: str, period: dict, flows: dict, due_moves: dict | None = None) -> dict:
+	"""One batch as §6.2 lists it. `flows` is `period_flows` over the period, keyed by batch;
+	`due_moves` is `_due_moves` for the period (worked out here when not given)."""
 	m = batch_metrics(project, period["as_of"])
 	moved = flows.get(project) or NO_FLOWS
 	return {
@@ -86,7 +101,7 @@ def _batch_object(project: str, period: dict, flows: dict) -> dict:
 			"cost_per_bird": _money(m["cost_per_bird"]),
 			"revenue": _money(m["revenue"]),
 			"profit": _money(m["profit"]),
-			"move_due": _move_due(project, period["as_of"], period["is_past"]),
+			"move_due": _move_due(project, period["as_of"], period["is_past"], due_moves),
 		},
 		"in_period": {
 			"deaths": cint(moved["deaths"]),
@@ -125,7 +140,11 @@ def batches_in_period(company: str, from_date: str, to_date: str) -> dict:
 	frappe.has_permission("Company", "read", company, throw=True)
 	names = _batch_names(company, period)
 	flows = period_flows(names, period["from_date"], period["to_date"])
-	return {"period": period, "batches": [_batch_object(name, period, flows) for name in names]}
+	due_moves = _due_moves(period["as_of"], period["is_past"])
+	return {
+		"period": period,
+		"batches": [_batch_object(name, period, flows, due_moves) for name in names],
+	}
 
 
 def _weeks(project: str, template: str, stays: list[dict], period: dict) -> list[dict]:
@@ -134,8 +153,8 @@ def _weeks(project: str, template: str, stays: list[dict], period: dict) -> list
 	rows = []
 	for week in week_cards.week_summaries(project, on, _template_weeks(template), as_of=period["as_of"]):
 		week = _readable_week(week)
-		# a week not yet begun has no stay of its own: the open stay would only be a guess
-		stay = history._stay_on(stays, week["start"]) if week["start"] <= getdate(on) else None
+		# a week not begun by `as_of` has no stay of its own then, as its status says (Upcoming)
+		stay = history._stay_on(stays, week["start"]) if week["start"] <= getdate(period["as_of"]) else None
 		rows.append(
 			{
 				"week": week["week"],

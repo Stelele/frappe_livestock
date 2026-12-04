@@ -1,4 +1,5 @@
 import json
+from unittest import mock
 
 import frappe
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
@@ -270,6 +271,41 @@ class TestDashboardApi(ERPNextTestSuite):
 		self.assertEqual([d["alive"] for d in early["daily"]], [500, 500, 497, 497])
 		self.assertIsNone(early["weeks"][0]["tasks_done"])
 		self.assertIsNone(early["batch"]["as_of"]["move_due"])
+
+	def _page_queries(self):
+		"""SQL queries `batches_in_period` issues on top of each batch's own `batch_metrics`."""
+		with freeze_time("2026-12-31 12:00:00"):
+			with mock.patch.object(frappe.db, "sql", wraps=frappe.db.sql) as spy:
+				in_metrics = []
+
+				def metrics(*args, **kwargs):
+					before = spy.call_count
+					try:
+						return batch_metrics(*args, **kwargs)
+					finally:
+						in_metrics.append(spy.call_count - before)
+
+				with mock.patch.object(dashboard, "batch_metrics", metrics):
+					result = dashboard.batches_in_period(self.company, "2026-12-27", "2027-01-02")
+			return spy.call_count - sum(in_metrics), result
+
+	def test_move_due_query_count_does_not_grow_with_batches(self):
+		days = ("2026-12-01", "2026-12-02", "2026-12-03")
+		for day in days:
+			receive_chicks(100, day, rate=1.0)
+			# free the slot so the next batch can be placed
+			for slot in self.setup["brooder_slots"]:
+				frappe.db.set_value("Warehouse", slot, "livestock_occupied_by", None)
+			if day == days[0]:
+				self._page_queries()  # warm the caches
+				one, result = self._page_queries()
+		three, result = self._page_queries()
+
+		moves = {b["batch"]: b["as_of"]["move_due"] for b in result["batches"]}
+		self.assertEqual(
+			[moves[f"T-BRL-{day}"]["due_on"] for day in days], ["2026-12-28", "2026-12-29", "2026-12-30"]
+		)
+		self.assertEqual(one, three)
 
 	def test_read_needs_project_read(self):
 		receive_chicks(500, "2026-12-01", rate=1.0)
