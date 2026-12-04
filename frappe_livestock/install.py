@@ -42,6 +42,7 @@ def show_purchase_row_project():
 		toggle_accounting_dimension_sections,
 	)
 
-	frappe.db.set_single_value("Accounts Settings", "enable_accounting_dimensions", 1)
+	# unhide first: the flag only says the sections are shown once they are
 	toggle_accounting_dimension_sections(hide=False)
+	frappe.db.set_single_value("Accounts Settings", "enable_accounting_dimensions", 1)
 	frappe.clear_cache()

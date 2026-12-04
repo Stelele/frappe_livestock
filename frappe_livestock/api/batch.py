@@ -31,10 +31,12 @@ def _company() -> str:
 def livestock_ui(bootinfo) -> None:
 	"""extend_bootinfo: whether the user may open the batch view (the Project form checks this)."""
 	bootinfo.livestock_ui = bool(UI_ROLES.intersection(frappe.get_roles()))
-	# receipts skip ERPNext's Add Batch Nos dialog for these: the app numbers their batches itself
-	bootinfo.livestock_stocking_items = frappe.get_all(
-		"Livestock Template", pluck="stocking_item", ignore_permissions=True
-	)
+	# receipts skip ERPNext's Add Batch Nos dialog for these: the app numbers their batches itself.
+	# Only receipt makers need them; they may not be allowed to read Livestock Template.
+	if frappe.has_permission("Purchase Receipt", "create"):
+		bootinfo.livestock_stocking_items = frappe.get_all(
+			"Livestock Template", pluck="stocking_item", ignore_permissions=True
+		)
 
 
 @frappe.whitelist()
