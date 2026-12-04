@@ -1,3 +1,5 @@
+from unittest import mock
+
 import frappe
 from erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry import make_closing_entry_from_opening
 from erpnext.accounts.doctype.pos_invoice.test_pos_invoice import create_pos_invoice
@@ -8,7 +10,7 @@ from erpnext.tests.utils import ERPNextTestSuite
 from frappe.tests.classes.context_managers import change_settings, freeze_time
 
 from frappe_livestock.livestock import housing, selling, stage_change
-from frappe_livestock.livestock.metrics import batch_metrics, cost_as_of
+from frappe_livestock.livestock.metrics import batch_metrics, cost_as_of, daily_flows, period_flows
 from frappe_livestock.tests.factories import _ensure, _item, make_broiler_setup, receive_chicks
 
 CODE = "T-BRL-2026-12-01"
@@ -583,3 +585,88 @@ class TestMetrics(ERPNextTestSuite):
 		self.assertEqual([row.project for row in merged.items], [CODE])
 		after = batch_metrics(CODE)
 		self.assertEqual((after["sold"], after["revenue"]), (10, 50))
+
+	def test_period_flows_split_by_date(self):
+		self._to_selling()  # 3 card deaths on 2026-12-03
+		self._buy_feed("2026-12-10")
+		self._sell(100)  # 2027-01-22
+
+		first = period_flows([CODE], "2026-12-01", "2026-12-10")[CODE]
+		later = period_flows([CODE], "2026-12-05", "2027-01-31")[CODE]
+		none = period_flows([CODE], "2026-11-01", "2026-11-30")[CODE]
+
+		self.assertEqual(first, {"deaths": 3, "sold": 0, "revenue": 0, "inputs_bought": 200})
+		self.assertEqual(later, {"deaths": 0, "sold": 100, "revenue": 500, "inputs_bought": 200})
+		self.assertEqual(none, {"deaths": 0, "sold": 0, "revenue": 0, "inputs_bought": 0})
+		days = daily_flows([CODE], "2026-12-01", "2027-01-31")[CODE]
+		self.assertEqual(sorted(days), ["2026-12-03", "2026-12-10", "2027-01-22"])
+		self.assertEqual(days["2026-12-10"], {"deaths": 0, "sold": 0, "revenue": 0, "inputs_bought": 200})
+
+	def test_period_inputs_add_up_to_cost(self):
+		receive_chicks(500, "2026-12-01", rate=1.0)
+		feed = self._buy_feed("2026-12-10")
+		self._buy_feed("2027-01-05")
+		# the first feed is billed at a different amount a month later
+		with (
+			change_settings("Accounts Settings", over_billing_allowance=50),
+			freeze_time("2027-01-12 12:00:00"),
+		):
+			bill = frappe.get_doc(
+				{
+					"doctype": "Purchase Invoice",
+					"company": self.setup["company"],
+					"supplier": self.setup["supplier"],
+					"posting_date": "2027-01-12",
+					"set_posting_time": 1,
+					"due_date": "2027-01-12",
+					"items": [
+						{
+							"item_code": "T-Feed",
+							"qty": 10,
+							"rate": 25,
+							"project": CODE,
+							"purchase_receipt": feed.name,
+							"pr_detail": feed.items[0].name,
+							"warehouse": feed.items[0].warehouse,
+						}
+					],
+				}
+			)
+			bill.insert(ignore_permissions=True)
+			bill.submit()
+
+		december = period_flows([CODE], "2026-12-01", "2026-12-31")[CODE]["inputs_bought"]
+		january = period_flows([CODE], "2027-01-01", "2027-01-31")[CODE]["inputs_bought"]
+
+		self.assertEqual((december, january), (200, 200 + 50))
+		self.assertEqual(december + january + 500, batch_metrics(CODE)["cost_to_date"])
+
+	def test_flow_query_count_does_not_grow_with_batches(self):
+		codes = []
+		for day in ("2026-12-01", "2026-12-02", "2026-12-03"):
+			receive_chicks(100, day, rate=1.0)
+			# free the slot so the next batch can be placed
+			for slot in self.setup["brooder_slots"]:
+				frappe.db.set_value("Warehouse", slot, "livestock_occupied_by", None)
+			codes.append(f"T-BRL-{day}")
+		for code in codes:
+			with freeze_time("2026-12-10 12:00:00"):
+				frappe.get_doc(
+					{
+						"doctype": "Purchase Receipt",
+						"company": self.setup["company"],
+						"supplier": self.setup["supplier"],
+						"posting_date": "2026-12-10",
+						"set_posting_time": 1,
+						"items": [{"item_code": "T-Feed", "qty": 1, "rate": 20, "project": code}],
+					}
+				).insert(ignore_permissions=True).submit()
+
+		def queries(projects):
+			with mock.patch.object(frappe.db, "sql", wraps=frappe.db.sql) as spy:
+				daily_flows(projects, "2026-12-01", "2026-12-30")
+			return spy.call_count
+
+		queries(codes)  # warm the template cache
+		self.assertEqual(queries(codes[:1]), queries(codes))
+		self.assertGreater(len(daily_flows(codes, "2026-12-01", "2026-12-30")[codes[2]]), 0)
