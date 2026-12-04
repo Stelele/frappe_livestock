@@ -23,6 +23,7 @@ This design covers those methods. The Vue pages are built later, in erpnext-dash
 - Three read-only API methods, one per page plus one for opening a single batch (§6).
 - A livestock purchase endpoint (create, cancel, amend) that builds the same document chain as the
   dashboard's quick purchase, with every row linked to its batch (§12).
+- Logging deaths and confirming stage moves from the dashboard (§13).
 - Every figure respects the dashboard's global date filter (§4).
 - One shared, date-aware metrics core (§7). The ERPNext batch view and the workspace cards use it
   too, so the dashboard and the desk never disagree.
@@ -31,8 +32,8 @@ This design covers those methods. The Vue pages are built later, in erpnext-dash
 
 **Non-goals**
 - The Vue pages and the feature gate in erpnext-dashboard.
-- Writes from the dashboard other than livestock purchases. Logging deaths and confirming moves
-  stay in the desk.
+- Other writes from the dashboard: ticking week tasks, the diary, photos, templates, houses and
+  settings stay in the desk.
 - Feed conversion and weights. There is no weight data until phase 2 of the main spec.
 
 **Anti-goals** (failures even if it technically works)
@@ -297,14 +298,14 @@ change to a method's arguments or response updates it in the same commit.
 It covers, in this order:
 
 1. **What this is:** the `livestock` feature (already seeded in erpnext-dashboard), the two pages,
-   the livestock purchase flow (§12.5),
+   the livestock purchase flow (§12.5), logging deaths and confirming moves (§13),
    (Farm overview, Batches with a drill-in to one batch), and that they ship after the
    feature-toggle work. The pages must be hidden, and must not call these methods, for companies
    without the feature, because sites without frappe_livestock don't have them.
 2. **A short domain primer:** batch, stage, side and house, shop, the life of a batch from placement
    to sell-out, and what "deaths", "cost per bird" and "profit" mean. Enough to label a chart
    correctly, nothing about how the app works inside.
-3. **The API contract** (read methods and purchase methods): each method's dotted path, arguments, and an example response taken from
+3. **The API contract** (read, purchase, deaths and move methods): each method's dotted path, arguments, and an example response taken from
    the tests' seeded farm. It also lists the error responses and when each one occurs.
 4. **The date rules:** how each global-filter period maps to the arguments; period figures versus
    snapshot figures; `period.is_past`; and that `null` means "show –", never zero.
@@ -315,7 +316,7 @@ It covers, in this order:
    gets back.
 7. **Trying it out:** how to call each method against a dev site with an API token (`curl`
    examples), and how to get a demo farm onto a site.
-8. **What isn't available, and why:** weights and feed conversion (later phase), writes from the
+8. **What isn't available, and why:** weights and feed conversion (later phase), other writes from the
    dashboard, task ticks and resting days for past dates.
 
 The document follows the writing-for-agents guidance: facts and contracts first, no history of
@@ -406,7 +407,67 @@ Lookups for the modal (`methods=["GET"]`):
   refused; awesome_dashboard's amend on a livestock purchase is refused and
   leaves the old chain in place.
 
-## 13. Left to the builder
+## 13. Logging deaths and confirming moves from the dashboard
+
+### 13.1 Methods
+In `frappe_livestock/api/dashboard.py`, with the same rules and the same domain code as the desk
+buttons (`api.batch.log_mortality`, `stage_change.move_preview`, `stage_change.confirm`):
+
+- `log_deaths(batch, qty, key, posting_date=None, reason=None)` (POST). While the batch is growing,
+  the deaths go on the week card holding that date. While it is selling, they are written off from
+  the shop stock. It refuses a whole-number check failure, zero, more birds than are alive, a
+  future date, a closed week's date, and an inactive batch, with the desk's messages. It returns the
+  batch object from §6.2, as of today.
+- `move_preview(batch)` (GET) returns what confirming would book, as data:
+  `{"from_stage", "to_stage", "next_role", "due_on", "overdue", "alive", "stage_deaths",
+  "inputs": [{"item_code", "item_name", "qty", "uom"}], "free_sides": [...], "suggested_side"}`,
+  or `null` when no move is due. `next_role` is `null` for the move to selling, which needs no side.
+- `confirm_move(batch, posting_date, key, side=None)` (POST) books the move as the desk does.
+  `posting_date` may not be in the future. `side` is required when `next_role` is set and must be one
+  of `free_sides`. It returns the batch object from §6.2.
+
+### 13.2 Retries are safe
+A phone on a bad connection may send the same request twice. Every dashboard write (`log_deaths`,
+`confirm_move`, `create_livestock_purchase`, `amend_livestock_purchase`) takes a `key` (the caller's
+id for that action, up to 100 characters, as awesome_dashboard's `post_expense_batch` does). A
+repeat with a key already used returns the first call's result and does nothing else.
+- The key is stored on what the call created: a new `request_key` column on the mortality row and on
+  the selling-death Stock Entry, on the move's Manufacture Stock Entry, and on the livestock Purchase
+  Invoice.
+- Reusing a key for a different batch or action is refused.
+
+### 13.3 Access
+These are writes, so they follow the desk's roles, not just read access:
+- `log_deaths`: the same roles as the desk's Log mortality (Manufacturing User, Manufacturing
+  Manager, Stock User or System Manager), plus write access to the batch's Project.
+- `confirm_move` and `move_preview`: the desk's move roles (Manufacturing User, Stock Manager or
+  System Manager), plus write access to the Project.
+- The livestock purchase methods: Purchase Manager or System Manager, plus the rights ERPNext checks
+  on each document in the chain.
+
+The dashboard's read-only reporting user can't call any of these. In the dashboard's security
+design, writes go through the operations user, which only Admins get. The hand-over document says
+to show these buttons to Admins only, and to show ERPNext's "Not permitted" message if a call is
+refused anyway.
+
+### 13.4 Dashboard flow (built later, described in the hand-over)
+- On the Batches page and in `batch_detail`: **Log deaths** (number, date defaulting to today,
+  optional reason) on any active batch.
+- When `move_due` is set: **Move to {next role}** opens a confirm showing `move_preview`: birds
+  moving, deaths in the stage, the feed and medicine that will be used up, the date (today or
+  earlier), and the side, defaulting to `suggested_side`. With no free side, the confirm is disabled
+  and says "No free side: empty one first."
+- After either action, the page reloads its data.
+
+### 13.5 Tests
+- `log_deaths` growing and selling, each refusal above, and the same key sent twice records the
+  deaths once.
+- `move_preview` matches the desk's preview for the same batch. `confirm_move` books the move;
+  refusals for a future date, a missing or taken side, and no move due; the same key sent twice
+  moves once.
+- Permission: the reporting-style user (Project read only) is refused on every write.
+
+## 14. Left to the builder
 
 - Query shapes and indexes, provided each page stays one request and per-batch work isn't a query
   per batch per day.
