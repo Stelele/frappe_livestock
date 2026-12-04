@@ -21,6 +21,8 @@ This design covers those methods. The Vue pages are built later, in erpnext-dash
 
 **Goals**
 - Three read-only API methods, one per page plus one for opening a single batch (§6).
+- A livestock purchase endpoint (create, cancel, amend) that builds the same document chain as the
+  dashboard's quick purchase, with every row linked to its batch (§12).
 - Every figure respects the dashboard's global date filter (§4).
 - One shared, date-aware metrics core (§7). The ERPNext batch view and the workspace cards use it
   too, so the dashboard and the desk never disagree.
@@ -29,7 +31,8 @@ This design covers those methods. The Vue pages are built later, in erpnext-dash
 
 **Non-goals**
 - The Vue pages and the feature gate in erpnext-dashboard.
-- Writes from the dashboard (logging deaths, confirming moves). The desk still does those.
+- Writes from the dashboard other than livestock purchases. Logging deaths and confirming moves
+  stay in the desk.
 - Feed conversion and weights. There is no weight data until phase 2 of the main spec.
 
 **Anti-goals** (failures even if it technically works)
@@ -293,14 +296,15 @@ change to a method's arguments or response updates it in the same commit.
 
 It covers, in this order:
 
-1. **What this is:** the `livestock` feature (already seeded in erpnext-dashboard), the two pages
+1. **What this is:** the `livestock` feature (already seeded in erpnext-dashboard), the two pages,
+   the livestock purchase flow (§12.5),
    (Farm overview, Batches with a drill-in to one batch), and that they ship after the
    feature-toggle work. The pages must be hidden, and must not call these methods, for companies
    without the feature, because sites without frappe_livestock don't have them.
 2. **A short domain primer:** batch, stage, side and house, shop, the life of a batch from placement
    to sell-out, and what "deaths", "cost per bird" and "profit" mean. Enough to label a chart
    correctly, nothing about how the app works inside.
-3. **The API contract:** each method's dotted path, arguments, and an example response taken from
+3. **The API contract** (read methods and purchase methods): each method's dotted path, arguments, and an example response taken from
    the tests' seeded farm. It also lists the error responses and when each one occurs.
 4. **The date rules:** how each global-filter period maps to the arguments; period figures versus
    snapshot figures; `period.is_past`; and that `null` means "show –", never zero.
@@ -317,7 +321,89 @@ It covers, in this order:
 The document follows the writing-for-agents guidance: facts and contracts first, no history of
 how the design was reached.
 
-## 12. Left to the builder
+## 12. Livestock purchases from the dashboard
+
+### 12.1 Why its own endpoint
+The dashboard's quick purchase (`awesome_dashboard.api.purchase.create_full_purchase`) posts one
+warehouse for every row and no batch, so feed bought through it is charged to no batch. A backdated
+purchase also gets today's date at submit and is relabelled afterwards, so chicks would start a
+batch dated today. The owner chose a separate livestock endpoint over patching that flow: general
+purchases stay exactly as they are, and livestock purchases are linked from the start.
+
+### 12.2 Methods
+Module `frappe_livestock/api/purchase.py`, all `@frappe.whitelist(methods=["POST"])`:
+
+- `create_livestock_purchase(company, supplier, items, invoice_number=None, invoice_date=None)`
+  builds Purchase Order → Purchase Receipt → Purchase Invoice → Payment Entry in one transaction
+  and returns their names plus `batch` (the batch the purchase started, or `null`).
+- `cancel_livestock_purchase(purchase_invoice)` cancels the chain in reverse order.
+- `amend_livestock_purchase(purchase_invoice, company, supplier, items, invoice_number=None,
+  invoice_date=None)` cancels the chain and creates a new one, in one transaction.
+
+`items` is a list of `{item_code, qty, rate, batch?}`. There is no warehouse argument: the app puts
+every row where its batch is.
+
+Lookups for the modal (`methods=["GET"]`):
+- `livestock_purchase_items(company)`: the items allowed on a livestock purchase, each with its
+  kind (`chicks` or `input`) and template.
+- `purchase_batches(company)`: active batches, each with its week and current location, for the
+  per-row batch picker (the same data as the desk picker).
+
+### 12.3 Rules
+- Only livestock items are allowed: a template's stocking item (kind `chicks`), or an item in a
+  template's input item groups (kind `input`). Anything else is refused with "use a general
+  purchase for {item}".
+- At most one chick row (one purchase starts at most one batch, as with receipts in the desk).
+- **With a chick row:** every input row goes to the batch those chicks start (owner decision). Input
+  rows must not name a batch; a row naming one is refused, so nobody believes it went elsewhere. The
+  modal shows the warning in §12.5.
+- **Without a chick row:** every input row must name an active batch. Nothing is guessed.
+- The batch's side is decided when the receipt is submitted, exactly as for desk receipts. A
+  purchase with chicks is refused if the first house has no free side.
+- Dates: `invoice_date` defaults to today, may not be in the future, and is set with
+  `set_posting_time = 1` on every document, so documents are dated correctly from the start.
+- Payment: the same Cash payment as awesome_dashboard's `_create_payment_entry` (the company's
+  default cash and payable accounts, Mode of Payment "Cash").
+- Duplicate supplier invoice numbers are refused, as in awesome_dashboard.
+- The Purchase Invoice gets a new read-only check field `livestock_purchase = 1`, so the dashboard
+  can tell livestock purchases apart in its purchase list.
+
+### 12.4 Cancel and amend
+- `cancel_livestock_purchase` and `amend_livestock_purchase` refuse a Purchase Invoice without
+  `livestock_purchase`, with "this is a general purchase".
+- awesome_dashboard's `cancel_full_purchase` and `amend_full_purchase` must not be used on a
+  livestock purchase. An amend there would rebuild the chain without batch links. frappe_livestock
+  can't change awesome_dashboard, so the hand-over document makes the dashboard route by the
+  `livestock_purchase` flag. As a backstop, the app refuses to submit a Purchase Receipt or Invoice
+  amended from a livestock purchase unless it was created by the livestock endpoint.
+- A purchase whose chicks started a batch can be cancelled or amended only while that batch has no
+  activity (the existing receipt-cancel rule). The amend checks this **before** cancelling anything
+  and refuses with the same message, so a refused amend leaves every document as it was.
+- Amending a chick purchase creates a new batch (with a new code if the date changed). The old one
+  is cancelled with its receipt, as in the desk.
+
+### 12.5 The dashboard flow (built later, described in the hand-over)
+- With the `livestock` feature on, **Quick purchase** asks *Livestock* or *General*. *General*
+  opens today's modal and awesome_dashboard. *Livestock* opens the livestock modal.
+- Livestock modal: supplier, invoice number, date, and rows of item, qty and rate. Input rows show a
+  batch picker, which is hidden once a chick row is added. With a chick row present, the modal shows:
+  "Feed and medicine on this purchase will be charged to the new batch these chicks start."
+- The purchase list sends Cancel and Amend for rows with `livestock_purchase` to the livestock
+  methods.
+
+### 12.6 Tests
+- Create: chick-only, input-only (two batches, one row each), and mixed (inputs land on the new
+  batch's side with its project on the receipt and invoice rows). Checks that each batch's cost
+  includes its rows.
+- Backdated create: the batch's placement date and code use `invoice_date`, and the stock ledger is
+  posted on that date.
+- Refusals: a non-livestock item, two chick rows, an input row without a batch (no chicks), an input
+  row naming a batch alongside chicks, a future date, a duplicate invoice number, no free side.
+- Cancel and amend: an input purchase; a chick purchase before any activity (batch cancelled, new
+  batch on amend); a chick purchase after activity (refused, nothing changed); a general purchase
+  refused; the amended-document backstop.
+
+## 13. Left to the builder
 
 - Query shapes and indexes, provided each page stays one request and per-batch work isn't a query
   per batch per day.
