@@ -777,3 +777,51 @@ class TestMetrics(ERPNextTestSuite):
 			{d: v["inputs_bought"] for d, v in days.items()}, {"2026-12-10": 200, "2026-12-15": 40}
 		)
 		self.assertEqual(cost_as_of([CODE], "2026-12-15")[CODE], 740)
+
+	def test_service_bill_without_item_counts_in_cost_not_inputs(self):
+		receive_chicks(500, "2026-12-01", rate=1.0)
+		with freeze_time("2026-12-05 12:00:00"):
+			company = self.setup["company"]
+			bill = frappe.get_doc(
+				{
+					"doctype": "Purchase Invoice",
+					"company": company,
+					"supplier": self.setup["supplier"],
+					"posting_date": "2026-12-05",
+					"set_posting_time": 1,
+					"due_date": "2026-12-05",
+					"items": [
+						{
+							"item_name": "Vet visit",
+							"description": "Vet visit",
+							"qty": 1,
+							"rate": 70,
+							"project": CODE,
+							"expense_account": frappe.db.get_value(
+								"Company", company, "default_expense_account"
+							)
+							or frappe.db.get_value(
+								"Account", {"company": company, "root_type": "Expense", "is_group": 0}
+							),
+						}
+					],
+				}
+			)
+			bill.insert(ignore_permissions=True)
+			bill.submit()
+
+		self.assertEqual(cost_as_of([CODE], "2026-12-05")[CODE], 570)
+		self.assertEqual(batch_metrics(CODE)["cost_to_date"], 570)
+		self.assertEqual(period_flows([CODE], "2026-12-01", "2026-12-31")[CODE]["inputs_bought"], 0)
+
+	def test_non_batch_name_is_skipped_and_dates_may_be_date_objects(self):
+		from frappe.utils import getdate
+
+		receive_chicks(500, "2026-12-01", rate=1.0)
+		self._buy_feed("2026-12-10")
+
+		flows = period_flows([CODE, "No Such Project"], getdate("2026-12-01"), getdate("2026-12-31"))
+
+		self.assertEqual(list(flows), [CODE])
+		self.assertEqual(flows[CODE]["inputs_bought"], 200)
+		self.assertEqual(cost_as_of([CODE], getdate("2026-12-10"))[CODE], 700)

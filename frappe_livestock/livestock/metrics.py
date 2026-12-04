@@ -123,7 +123,7 @@ class _CostModel:
 			select d.project, pinv.posting_date, d.base_net_amount, i.item_group
 			from `tabPurchase Invoice Item` d
 			join `tabPurchase Invoice` pinv on pinv.name = d.parent
-			join `tabItem` i on i.name = d.item_code
+			left join `tabItem` i on i.name = d.item_code
 			where pinv.docstatus = 1 and d.project in %(projects)s {cut.format("pinv.posting_date")}
 			""",
 			values,
@@ -138,7 +138,7 @@ class _CostModel:
 				i.item_group
 			from `tabPurchase Receipt Item` r
 			join `tabPurchase Receipt` p on p.name = r.parent
-			join `tabItem` i on i.name = r.item_code
+			left join `tabItem` i on i.name = r.item_code
 			where p.docstatus = 1 and r.project in %(projects)s {cut.format("p.posting_date")}
 			""",
 			values,
@@ -218,6 +218,7 @@ def cost_as_of(projects: list[str], as_of: str | None) -> dict[str, float]:
 	"""Each batch's cost as of `as_of` (no cut-off when None), in company currency (spec §7)."""
 	if not projects:
 		return {}
+	as_of = str(getdate(as_of)) if as_of else None
 	model = _CostModel(projects, None, as_of)
 	return {project: model.at(project, as_of or "9999-12-31") for project in projects}
 
@@ -262,6 +263,7 @@ def _template_facts(projects: list[str]) -> dict[str, tuple]:
 def _raw_flows(projects: list[str], from_date: str, to_date: str) -> dict[str, dict[str, dict]]:
 	"""Per batch, per day with a document, the four flows unrounded. Names that are not batches are
 	left out. A fixed number of queries, whatever the batches or days."""
+	from_date, to_date = str(getdate(from_date)), str(getdate(to_date))
 	facts = _template_facts(projects) if projects else {}
 	projects = [project for project in projects if project in facts]
 	days: dict[str, dict[str, dict]] = {project: {} for project in projects}
