@@ -6,6 +6,8 @@ const livestock_project_query = (frm) => {
 	}));
 };
 
+// On refresh, not setup: ERPNext's buying controller sets its own row project query in onload,
+// which runs after setup and would replace this one.
 ["Purchase Order", "Purchase Receipt", "Purchase Invoice"].forEach((doctype) => {
-	frappe.ui.form.on(doctype, { setup: livestock_project_query });
+	frappe.ui.form.on(doctype, { refresh: livestock_project_query });
 });
