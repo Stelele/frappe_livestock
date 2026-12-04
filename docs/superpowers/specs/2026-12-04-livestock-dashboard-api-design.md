@@ -334,14 +334,14 @@ purchases stay exactly as they are, and livestock purchases are linked from the 
 ### 12.2 Methods
 Module `frappe_livestock/api/purchase.py`, all `@frappe.whitelist(methods=["POST"])`:
 
-- `create_livestock_purchase(company, supplier, items, invoice_number=None, invoice_date=None)`
+- `create_livestock_purchase(company, supplier, items, key, invoice_number=None, invoice_date=None)`
   builds Purchase Order → Purchase Receipt → Purchase Invoice → Payment Entry in one transaction
   and returns their names plus `batch` (the batch the purchase started, or `null`).
 - `cancel_livestock_purchase(purchase_invoice)` cancels the chain in reverse order.
-- `amend_livestock_purchase(purchase_invoice, company, supplier, items, invoice_number=None,
+- `amend_livestock_purchase(purchase_invoice, company, supplier, items, key, invoice_number=None,
   invoice_date=None)` cancels the chain and creates a new one, in one transaction.
 
-`items` is a list of `{item_code, qty, rate, batch?}`. There is no warehouse argument: the app puts
+`items` is a list of `{item_code, qty, rate, batch?}`. `key` makes retries safe (§13.2). There is no warehouse argument: the app puts
 every row where its batch is.
 
 Lookups for the modal (`methods=["GET"]`):
