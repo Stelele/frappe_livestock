@@ -170,7 +170,8 @@ def batch_metrics(project: str, as_of: str | None = None) -> dict:
 		"alive": alive,
 		"sold": sold,
 		"cost_to_date": cost,
-		"cost_per_bird": round(cost / alive, 2) if alive > 0 else 0,
+		# Per bird that made it (alive or sold): stays steady while selling instead of rising as stock falls.
+		"cost_per_bird": round(cost / (alive + sold), 2) if alive + sold > 0 else 0,
 		"est_mortality_loss": round(deaths * cost / placed, 2) if placed else 0,
 		"revenue": revenue,
 		"profit": revenue - cost,

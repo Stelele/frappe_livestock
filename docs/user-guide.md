@@ -181,6 +181,8 @@ Open the batch's Project. The **Overview** tab shows:
 - the batch's status, week, stage and where it is;
 - a reminder when a move is due or overdue;
 - birds **alive**, **deaths**, **cost per bird**, and **profit** (revenue minus cost to date);
+  cost per bird is the cost to date shared over the birds still alive plus those already sold, so
+  deaths raise it but selling doesn't;
 - every week with its status, tasks done, deaths and photos.
 
 ![The batch overview while growing](images/batch-overview.png)
