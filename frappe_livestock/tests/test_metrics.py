@@ -662,11 +662,118 @@ class TestMetrics(ERPNextTestSuite):
 					}
 				).insert(ignore_permissions=True).submit()
 
-		def queries(projects):
+		def queries(projects, to_date="2026-12-30"):
 			with mock.patch.object(frappe.db, "sql", wraps=frappe.db.sql) as spy:
-				daily_flows(projects, "2026-12-01", "2026-12-30")
+				daily_flows(projects, "2026-12-01", to_date)
 			return spy.call_count
 
 		queries(codes)  # warm the template cache
 		self.assertEqual(queries(codes[:1]), queries(codes))
+		self.assertEqual(queries(codes, "2026-12-01"), queries(codes))
 		self.assertGreater(len(daily_flows(codes, "2026-12-01", "2026-12-30")[codes[2]]), 0)
+
+	def test_period_inputs_of_an_order_line_shared_by_receipts(self):
+		"""Two receipts of one order line, billed from the order (po_detail): inputs follow cost_as_of."""
+		from erpnext.buying.doctype.purchase_order.purchase_order import (
+			make_purchase_invoice,
+			make_purchase_receipt,
+		)
+
+		receive_chicks(500, "2026-12-01", rate=1.0)
+
+		def dated(doc, on):
+			doc.set_posting_time = 1
+			doc.posting_date = on
+			if doc.doctype == "Purchase Invoice":
+				doc.due_date = on
+			return doc
+
+		with freeze_time("2026-12-10 12:00:00"):
+			po = frappe.get_doc(
+				{
+					"doctype": "Purchase Order",
+					"company": self.setup["company"],
+					"supplier": self.setup["supplier"],
+					"transaction_date": "2026-12-10",
+					"schedule_date": "2026-12-10",
+					"items": [
+						{
+							"item_code": "T-Feed",
+							"qty": 10,
+							"rate": 20,
+							"project": CODE,
+							"schedule_date": "2026-12-10",
+							"warehouse": self.setup["brooder_slots"][0],
+						}
+					],
+				}
+			)
+			po.insert()
+			po.submit()
+		for on, qty in (("2026-12-10", 6), ("2026-12-12", 4)):
+			with freeze_time(f"{on} 12:00:00"):
+				pr = dated(make_purchase_receipt(po.name), on)
+				pr.items[0].qty = qty
+				pr.items[0].project = CODE
+				pr.insert()
+				pr.submit()
+			if on == "2026-12-10":
+				with freeze_time("2026-12-11 12:00:00"):
+					pi = dated(make_purchase_invoice(po.name), "2026-12-11")
+					pi.items[0].qty = 6
+					pi.items[0].project = CODE
+					pi.items[0].pr_detail = None
+					pi.items[0].purchase_receipt = None
+					pi.insert()
+					pi.submit()
+
+		days = daily_flows([CODE], "2026-12-01", "2026-12-31")[CODE]
+
+		# the 6 received (120); billing them moves nothing; the 4 received later add 80
+		self.assertEqual(
+			{d: v["inputs_bought"] for d, v in days.items()}, {"2026-12-10": 120, "2026-12-12": 80}
+		)
+		self.assertEqual(period_flows([CODE], "2026-12-11", "2026-12-12")[CODE]["inputs_bought"], 80)
+		self.assertEqual(
+			period_flows([CODE], "2026-12-01", "2026-12-31")[CODE]["inputs_bought"] + 500,
+			cost_as_of([CODE], None)[CODE],
+		)
+
+	def test_period_inputs_of_a_partly_billed_receipt(self):
+		receive_chicks(500, "2026-12-01", rate=1.0)
+		receipt = self._buy_feed("2026-12-10")  # 10 at 20
+		with (
+			change_settings("Accounts Settings", over_billing_allowance=50),
+			freeze_time("2026-12-15 12:00:00"),
+		):
+			bill = frappe.get_doc(
+				{
+					"doctype": "Purchase Invoice",
+					"company": self.setup["company"],
+					"supplier": self.setup["supplier"],
+					"posting_date": "2026-12-15",
+					"set_posting_time": 1,
+					"due_date": "2026-12-15",
+					"items": [
+						{
+							"item_code": "T-Feed",
+							"qty": 4,
+							"rate": 30,
+							"project": CODE,
+							"purchase_receipt": receipt.name,
+							"pr_detail": receipt.items[0].name,
+							"warehouse": receipt.items[0].warehouse,
+						}
+					],
+				}
+			)
+			bill.insert(ignore_permissions=True)
+			bill.submit()
+
+		days = daily_flows([CODE], "2026-12-01", "2026-12-31")[CODE]
+
+		# 4 billed at 30 (120) and the 6 unbilled stay at 20 (120): 40 more than the receipt said
+		self.assertEqual(
+			{d: v["inputs_bought"] for d, v in days.items()}, {"2026-12-10": 200, "2026-12-15": 40}
+		)
+		self.assertEqual(cost_as_of([CODE], "2026-12-15")[CODE], 740)

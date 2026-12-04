@@ -4,6 +4,8 @@ Stock purchases are invisible to ERPNext's own project costing (spec §12), so c
 from purchase rows tagged with the Project. Every figure can be taken as of a past date (spec §7).
 """
 
+from bisect import bisect_right
+
 import frappe
 from frappe import _
 from frappe.utils import cint, date_diff, flt, getdate, today
@@ -71,189 +73,175 @@ def _sales(project: str, final_item: str, as_of: str | None = None) -> tuple[flo
 	return sold, revenue
 
 
-def cost_as_of(projects: list[str], as_of: str | None) -> dict[str, float]:
-	"""Each batch's cost as of `as_of` (no cut-off when None), in company currency (spec §7).
+def _in(values) -> tuple:
+	"""A non-empty tuple for an SQL `in`, so a query keeps running (and costing one query) with no values."""
+	return tuple(values) or ("",)
 
-	Submitted Purchase Invoice rows posted on or before `as_of`, plus the part of Purchase Receipt rows
-	posted on or before `as_of` that no invoice posted by then has billed. So a receipt counts on its
+
+def _cumulative(entries: list[tuple[str, float]]) -> tuple[list[str], list[float]]:
+	"""Dates in order and the running total at each, so "the total up to a day" is one bisect."""
+	dates, totals, running = [], [], 0.0
+	for on, amount in sorted(entries):
+		running += amount
+		dates.append(on)
+		totals.append(running)
+	return dates, totals
+
+
+def _up_to(cumulative: tuple[list[str], list[float]], day: str) -> float:
+	dates, totals = cumulative
+	at = bisect_right(dates, day)
+	return totals[at - 1] if at else 0.0
+
+
+class _CostModel:
+	"""The §7 cost rule over every batch's purchase rows, loaded in five queries however many batches.
+
+	Submitted Purchase Invoice rows posted on or before a day, plus the part of Purchase Receipt rows
+	posted on or before it that no invoice posted by then has billed. So a receipt counts on its
 	receipt date, and an invoice billing a different amount moves the cost by the difference on its
 	own date.
 
 	A receipt row is invoiced by Purchase Invoice rows raised from it (pr_detail), or from the order
 	line it came from (po_detail, shared across that line's receipt rows by received qty); the billed
 	qty is deducted pro rata, so a receipt later invoiced is counted once.
+
+	`groups` ({batch: item groups}) limits each batch to the rows of those item groups; None counts
+	every row. Rows are loaded up to `to_date` (None: no cut-off).
 	"""
-	if not projects:
-		return {}
-	values = {"projects": tuple(projects), "as_of": as_of}
-	invoice_cut = _date_cut("pinv.posting_date", as_of)
-	costs = dict.fromkeys(projects, 0.0)
-	for project, amount in frappe.db.sql(
-		f"""
-		select d.project, coalesce(sum(d.base_net_amount), 0) from `tabPurchase Invoice Item` d
-		join `tabPurchase Invoice` pinv on pinv.name = d.parent
-		where pinv.docstatus = 1 and d.project in %(projects)s {invoice_cut}
-		group by d.project
-		""",
-		values,
-	):
-		costs[project] += flt(amount)
-	for project, amount in frappe.db.sql(
-		f"""
-		select r.project, coalesce(sum(
-			r.base_net_amount * case when r.qty = 0 then 1
-				else greatest(
-					1 - coalesce(b.billed_qty, 0) / r.qty - coalesce(o.billed_qty / nullif(o.received_qty, 0), 0),
-					0
-				) end
-		), 0)
-		from `tabPurchase Receipt Item` r
-		join `tabPurchase Receipt` p on p.name = r.parent
-		left join (
-			-- invoice rows raised from the receipt bill that receipt row
-			select pi.pr_detail as receipt_row, sum(pi.qty) as billed_qty
-			from `tabPurchase Invoice Item` pi
+
+	def __init__(self, projects: list[str], groups: dict[str, set] | None, to_date: str | None):
+		cut = "and {} <= %(to)s" if to_date else ""
+		values = {"projects": _in(projects), "to": to_date}
+
+		def counted(project, group):
+			return groups is None or group in groups[project]
+
+		self.invoices: dict[str, list] = {}
+		for project, on, amount, group in frappe.db.sql(
+			f"""
+			select d.project, pinv.posting_date, d.base_net_amount, i.item_group
+			from `tabPurchase Invoice Item` d
+			join `tabPurchase Invoice` pinv on pinv.name = d.parent
+			join `tabItem` i on i.name = d.item_code
+			where pinv.docstatus = 1 and d.project in %(projects)s {cut.format("pinv.posting_date")}
+			""",
+			values,
+		):
+			if counted(project, group):
+				self.invoices.setdefault(project, []).append((str(on), flt(amount)))
+		self.invoice_totals = {p: _cumulative(rows) for p, rows in self.invoices.items()}
+
+		receipts = frappe.db.sql(
+			f"""
+			select r.name, r.project, p.posting_date, r.base_net_amount, r.qty, r.purchase_order_item,
+				i.item_group
+			from `tabPurchase Receipt Item` r
+			join `tabPurchase Receipt` p on p.name = r.parent
+			join `tabItem` i on i.name = r.item_code
+			where p.docstatus = 1 and r.project in %(projects)s {cut.format("p.posting_date")}
+			""",
+			values,
+		)
+		self.receipts: dict[str, list] = {}
+		for name, project, on, amount, qty, line, group in receipts:
+			if counted(project, group):
+				self.receipts.setdefault(project, []).append((name, str(on), flt(amount), flt(qty), line))
+
+		billed_by_receipt: dict[str, list] = {}
+		for row, on, qty in frappe.db.sql(
+			f"""
+			select pi.pr_detail, pinv.posting_date, pi.qty from `tabPurchase Invoice Item` pi
 			join `tabPurchase Invoice` pinv on pinv.name = pi.parent
-			where pinv.docstatus = 1 and nullif(pi.pr_detail, '') is not null {invoice_cut}
-			group by pi.pr_detail
-		) b on b.receipt_row = r.name
-		left join (
-			-- invoice rows raised from the order bill the order line, shared by its receipt rows
-			-- in proportion to what each received
-			select billed.po_detail, billed.billed_qty, received.received_qty
-			from (
-				select pi.po_detail, sum(pi.qty) as billed_qty
-				from `tabPurchase Invoice Item` pi
-				join `tabPurchase Invoice` pinv on pinv.name = pi.parent
-				where pinv.docstatus = 1 and nullif(pi.pr_detail, '') is null
-					and nullif(pi.po_detail, '') is not null {invoice_cut}
-				group by pi.po_detail
-			) billed
-			join (
-				select ri.purchase_order_item, sum(ri.qty) as received_qty
-				from `tabPurchase Receipt Item` ri
-				join `tabPurchase Receipt` pr on pr.name = ri.parent
-				where pr.docstatus = 1 and nullif(ri.purchase_order_item, '') is not null
-					{_date_cut("pr.posting_date", as_of)}
-				group by ri.purchase_order_item
-			) received on received.purchase_order_item = billed.po_detail
-		) o on o.po_detail = r.purchase_order_item
-		where p.docstatus = 1 and r.project in %(projects)s {_date_cut("p.posting_date", as_of)}
-		group by r.project
-		""",
-		values,
-	):
-		costs[project] += flt(amount)
-	return costs
+			where pinv.docstatus = 1 and pi.pr_detail in %(rows)s {cut.format("pinv.posting_date")}
+			""",
+			{**values, "rows": _in(r[0] for r in receipts)},
+		):
+			billed_by_receipt.setdefault(row, []).append((str(on), flt(qty)))
+		lines = {r[5] for r in receipts if r[5]}
+		billed_by_line: dict[str, list] = {}
+		for line, on, qty in frappe.db.sql(
+			f"""
+			select pi.po_detail, pinv.posting_date, pi.qty from `tabPurchase Invoice Item` pi
+			join `tabPurchase Invoice` pinv on pinv.name = pi.parent
+			where pinv.docstatus = 1 and nullif(pi.pr_detail, '') is null and pi.po_detail in %(lines)s
+				{cut.format("pinv.posting_date")}
+			""",
+			{**values, "lines": _in(lines)},
+		):
+			billed_by_line.setdefault(line, []).append((str(on), flt(qty)))
+		received_by_line: dict[str, list] = {}
+		for line, on, qty in frappe.db.sql(
+			f"""
+			select ri.purchase_order_item, pr.posting_date, ri.qty from `tabPurchase Receipt Item` ri
+			join `tabPurchase Receipt` pr on pr.name = ri.parent
+			where pr.docstatus = 1 and ri.purchase_order_item in %(lines)s {cut.format("pr.posting_date")}
+			""",
+			{**values, "lines": _in(lines)},
+		):
+			received_by_line.setdefault(line, []).append((str(on), flt(qty)))
+		self.billed_by_receipt = {k: _cumulative(v) for k, v in billed_by_receipt.items()}
+		self.billed_by_line = {k: _cumulative(v) for k, v in billed_by_line.items()}
+		self.received_by_line = {k: _cumulative(v) for k, v in received_by_line.items()}
 
+		# the days a batch's cost can move: its own documents, and the billing or receipts of its rows and lines
+		self.days: dict[str, set] = {}
+		for project, rows in self.invoices.items():
+			self.days.setdefault(project, set()).update(on for on, _a in rows)
+		for project, rows in self.receipts.items():
+			days = self.days.setdefault(project, set())
+			for name, on, _amount, _qty, line in rows:
+				days.add(on)
+				days.update(d for d, _q in billed_by_receipt.get(name, []))
+				if line:
+					for source in (billed_by_line, received_by_line):
+						days.update(d for d, _q in source.get(line, []))
 
-def _in(values) -> tuple:
-	"""A non-empty tuple for an SQL `in`, so a query keeps running (and costing one query) with no values."""
-	return tuple(values) or ("",)
-
-
-def _cost_by_date(projects: list[str], groups: dict[str, set], from_date: str, to_date: str) -> dict:
-	"""{project: {date: cost added that day}} for days in from_date..to_date, by the §7 cost rule in
-	five queries however many batches there are. Only rows of the item groups in `groups[project]`
-	are counted (all rows when a project has no entry), so it is `cost_as_of` at each day minus the
-	day before. Cost only moves on a document's date, so it is evaluated there and nowhere else."""
-	invoices = frappe.db.sql(
-		"""
-		select d.project, pinv.posting_date, d.base_net_amount, i.item_group
-		from `tabPurchase Invoice Item` d
-		join `tabPurchase Invoice` pinv on pinv.name = d.parent
-		join `tabItem` i on i.name = d.item_code
-		where pinv.docstatus = 1 and d.project in %(projects)s and pinv.posting_date <= %(to)s
-		""",
-		{"projects": _in(projects), "to": to_date},
-	)
-	receipts = frappe.db.sql(
-		"""
-		select r.name, r.project, p.posting_date, r.base_net_amount, r.qty, r.purchase_order_item, i.item_group
-		from `tabPurchase Receipt Item` r
-		join `tabPurchase Receipt` p on p.name = r.parent
-		join `tabItem` i on i.name = r.item_code
-		where p.docstatus = 1 and r.project in %(projects)s and p.posting_date <= %(to)s
-		""",
-		{"projects": _in(projects), "to": to_date},
-	)
-	billed_by_receipt: dict = {}
-	for row, on, qty in frappe.db.sql(
-		"""
-		select pi.pr_detail, pinv.posting_date, pi.qty from `tabPurchase Invoice Item` pi
-		join `tabPurchase Invoice` pinv on pinv.name = pi.parent
-		where pinv.docstatus = 1 and pi.pr_detail in %(rows)s and pinv.posting_date <= %(to)s
-		""",
-		{"rows": _in(r[0] for r in receipts), "to": to_date},
-	):
-		billed_by_receipt.setdefault(row, []).append((str(on), flt(qty)))
-	lines = {r[5] for r in receipts if r[5]}
-	billed_by_line: dict = {}
-	for line, on, qty in frappe.db.sql(
-		"""
-		select pi.po_detail, pinv.posting_date, pi.qty from `tabPurchase Invoice Item` pi
-		join `tabPurchase Invoice` pinv on pinv.name = pi.parent
-		where pinv.docstatus = 1 and nullif(pi.pr_detail, '') is null and pi.po_detail in %(lines)s
-			and pinv.posting_date <= %(to)s
-		""",
-		{"lines": _in(lines), "to": to_date},
-	):
-		billed_by_line.setdefault(line, []).append((str(on), flt(qty)))
-	received_by_line: dict = {}
-	for line, on, qty in frappe.db.sql(
-		"""
-		select ri.purchase_order_item, pr.posting_date, ri.qty from `tabPurchase Receipt Item` ri
-		join `tabPurchase Receipt` pr on pr.name = ri.parent
-		where pr.docstatus = 1 and ri.purchase_order_item in %(lines)s and pr.posting_date <= %(to)s
-		""",
-		{"lines": _in(lines), "to": to_date},
-	):
-		received_by_line.setdefault(line, []).append((str(on), flt(qty)))
-
-	def counted(project, group):
-		return project not in groups or group in groups[project]
-
-	def upto(entries, day):
-		return sum(qty for on, qty in entries if on <= day)
-
-	own_invoices = [(p, str(on), flt(a)) for p, on, a, g in invoices if counted(p, g)]
-	own_receipts = [
-		(name, p, str(on), flt(a), flt(q), line) for name, p, on, a, q, line, g in receipts if counted(p, g)
-	]
-	days = {on for _p, on, _a in own_invoices} | {r[2] for r in own_receipts}
-	days |= {on for rows in billed_by_receipt.values() for on, _q in rows}
-	days |= {on for rows in billed_by_line.values() for on, _q in rows}
-	days |= {on for rows in received_by_line.values() for on, _q in rows}
-
-	def cost_at(project, day):
-		total = sum(a for p, on, a in own_invoices if p == project and on <= day)
-		for name, p, on, amount, qty, line in own_receipts:
-			if p != project or on > day:
+	def at(self, project: str, day: str) -> float:
+		"""The batch's cost as of `day`."""
+		totals = self.invoice_totals.get(project)
+		total = _up_to(totals, day) if totals else 0.0
+		for name, on, amount, qty, line in self.receipts.get(project, []):
+			if on > day:
 				continue
 			if not qty:
 				total += amount
 				continue
-			received = upto(received_by_line.get(line, []), day)
-			by_order = upto(billed_by_line.get(line, []), day) / received if received else 0
-			unbilled = 1 - upto(billed_by_receipt.get(name, []), day) / qty - by_order
-			total += amount * max(unbilled, 0)
+			received = _up_to(self.received_by_line.get(line, ([], [])), day)
+			by_order = _up_to(self.billed_by_line.get(line, ([], [])), day) / received if received else 0
+			billed = _up_to(self.billed_by_receipt.get(name, ([], [])), day) / qty
+			total += amount * max(1 - billed - by_order, 0)
 		return total
 
-	before = [d for d in days if d < from_date]
-	inside = sorted(d for d in days if from_date <= d <= to_date)
-	added = {project: {} for project in projects}
+
+def cost_as_of(projects: list[str], as_of: str | None) -> dict[str, float]:
+	"""Each batch's cost as of `as_of` (no cut-off when None), in company currency (spec §7)."""
+	if not projects:
+		return {}
+	model = _CostModel(projects, None, as_of)
+	return {project: model.at(project, as_of or "9999-12-31") for project in projects}
+
+
+def _cost_by_date(projects: list[str], groups: dict[str, set], from_date: str, to_date: str) -> dict:
+	"""{project: {date: cost added that day}} for days in from_date..to_date: `cost_as_of` at each day
+	minus the day before, counting only rows of the item groups in `groups[project]`. Cost only moves
+	on a document's date, so each batch is evaluated on its own such dates and nowhere else."""
+	model = _CostModel(projects, groups, to_date)
+	added = {}
 	for project in projects:
-		last = cost_at(project, max(before)) if before else 0.0
-		for day in inside:
-			now = cost_at(project, day)
-			if now != last:
-				added[project][day] = now - last
+		days = sorted(model.days.get(project, ()))
+		last = 0.0
+		for day in days:
+			now = model.at(project, day)
+			if day >= from_date and now != last:
+				added.setdefault(project, {})[day] = now - last
 			last = now
 	return added
 
 
 def _template_facts(projects: list[str]) -> dict[str, tuple]:
-	"""{project: (final stage item, input item groups)} from each batch's template."""
+	"""{project: (final stage item, input item groups)} from each batch's template; a name that is
+	not a batch (no template) is left out."""
 	templates = dict(
 		frappe.db.get_all(
 			"Project",
@@ -264,23 +252,21 @@ def _template_facts(projects: list[str]) -> dict[str, tuple]:
 	)
 	facts = {}
 	for project, template in templates.items():
+		if not template:
+			continue
 		tpl = frappe.get_cached_doc("Livestock Template", template)
 		facts[project] = (_final_item(tpl), {row.item_group for row in tpl.input_item_groups})
 	return facts
 
 
-def daily_flows(projects: list[str], from_date: str, to_date: str) -> dict[str, dict[str, dict]]:
-	"""Per batch, per day from_date..to_date inclusive (days with activity only): deaths, birds sold,
-	revenue and inputs bought. One grouped query per source, however many batches or days.
-
-	Card deaths are dated by their mortality row, selling deaths, sales and invoices by posting date.
-	Inputs are the template's input item groups by the §7 cost rule: cost as of the day minus the day
-	before, so a receipt counts on its date and an invoice moves it by the difference on its own.
-	"""
+def _raw_flows(projects: list[str], from_date: str, to_date: str) -> dict[str, dict[str, dict]]:
+	"""Per batch, per day with a document, the four flows unrounded. Names that are not batches are
+	left out. A fixed number of queries, whatever the batches or days."""
+	facts = _template_facts(projects) if projects else {}
+	projects = [project for project in projects if project in facts]
 	days: dict[str, dict[str, dict]] = {project: {} for project in projects}
 	if not projects:
 		return days
-	facts = _template_facts(projects)
 	bounds = {"projects": _in(projects), "from": from_date, "to": to_date}
 
 	def day(project, on) -> dict:
@@ -330,20 +316,38 @@ def daily_flows(projects: list[str], from_date: str, to_date: str) -> dict[str, 
 		for on, amount in added.items():
 			day(project, on)["inputs_bought"] += amount
 
-	for project in projects:
-		for on in list(days[project]):
-			entry = days[project][on]
-			entry["revenue"] = round(entry["revenue"], 2)
-			entry["inputs_bought"] = round(entry["inputs_bought"], 2)
-			if not any(entry.values()):
-				del days[project][on]
 	return days
+
+
+def daily_flows(projects: list[str], from_date: str, to_date: str) -> dict[str, dict[str, dict]]:
+	"""Per batch, per day from_date..to_date inclusive (days with activity only): deaths, birds sold,
+	revenue and inputs bought. One grouped query per source, however many batches or days.
+
+	Card deaths are dated by their mortality row, selling deaths, sales and invoices by posting date.
+	Inputs are the template's input item groups by the §7 cost rule: cost as of the day minus the day
+	before, so a receipt counts on its date and an invoice moves it by the difference on its own.
+	"""
+	flows = {}
+	for project, days in _raw_flows(projects, from_date, to_date).items():
+		flows[project] = {
+			on: {
+				**entry,
+				"revenue": round(entry["revenue"], 2),
+				"inputs_bought": round(entry["inputs_bought"], 2),
+			}
+			for on, entry in days.items()
+			if round(entry["revenue"], 2)
+			or round(entry["inputs_bought"], 2)
+			or entry["deaths"]
+			or entry["sold"]
+		}
+	return flows
 
 
 def period_flows(projects: list[str], from_date: str, to_date: str) -> dict[str, dict]:
 	"""Per batch totals of `daily_flows` over from_date..to_date inclusive, zeros where nothing happened."""
 	flows = {}
-	for project, days in daily_flows(projects, from_date, to_date).items():
+	for project, days in _raw_flows(projects, from_date, to_date).items():
 		flows[project] = {
 			"deaths": sum(d["deaths"] for d in days.values()),
 			"sold": sum(d["sold"] for d in days.values()),
