@@ -128,6 +128,17 @@
  },
  {
   "doctype": "Custom Field",
+  "dt": "Project",
+  "fieldname": "livestock_ended_on",
+  "fieldtype": "Date",
+  "label": "Livestock Ended On",
+  "insert_after": "livestock_receipt",
+  "name": "Project-livestock_ended_on",
+  "module": "Frappe Livestock",
+  "read_only": 1
+ },
+ {
+  "doctype": "Custom Field",
   "dt": "Batch",
   "fieldname": "livestock_project",
   "fieldtype": "Link",

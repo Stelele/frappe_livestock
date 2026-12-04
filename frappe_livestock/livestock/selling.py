@@ -255,7 +255,11 @@ def sell_out(project: str, on_date: str) -> None:
 			inputs.append({**row, "qty": qty})
 	if inputs:
 		_issue(project, on_date, warehouse, inputs, _("Selling-phase inputs of {0}").format(project))
-	frappe.db.set_value("Project", project, {"livestock_status": "Completed", "status": "Completed"})
+	frappe.db.set_value(
+		"Project",
+		project,
+		{"livestock_status": "Completed", "status": "Completed", "livestock_ended_on": on_date},
+	)
 	for slot in frappe.get_all("Warehouse", filters={"livestock_occupied_by": project}, pluck="name"):
 		housing.release(slot, on_date=on_date)
 
