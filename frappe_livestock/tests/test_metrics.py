@@ -127,7 +127,12 @@ class TestMetrics(ERPNextTestSuite):
 			selling.log_selling_mortality(CODE, 2, "2027-01-22", "heat")
 		self._sell(100)
 
-		m = batch_metrics(CODE, "2027-01-21")
+		# a past date is rebuilt; today (or later) is the live view
+		with freeze_time("2027-01-23 12:00:00"):
+			m = batch_metrics(CODE, "2027-01-21")
+			before = batch_metrics(CODE, "2026-12-02")
+			grow = batch_metrics(CODE, "2027-01-01")
+			now = batch_metrics(CODE, "2027-01-23")
 
 		# the sale and the selling death of the 22nd come after: only the card deaths count
 		self.assertEqual((m["sold"], m["revenue"], m["deaths"], m["alive"]), (0, 0, 3, 497))
@@ -136,15 +141,105 @@ class TestMetrics(ERPNextTestSuite):
 		self.assertEqual(m["location"], self.setup["selling_warehouse"])
 		self.assertIsNone(m["ended_on"])
 
-		before = batch_metrics(CODE, "2026-12-02")
 		# no deaths yet, no feed yet, still in its first stage in the brooder
 		self.assertEqual((before["deaths"], before["alive"], before["cost_to_date"]), (0, 500, 500))
 		self.assertEqual((before["status"], before["stage"]), ("Growing", "T-Broiler Grower"))
 		self.assertIn(before["location"], self.setup["brooder_slots"])
 
-		grow = batch_metrics(CODE, "2027-01-01")
 		self.assertEqual((grow["status"], grow["stage"]), ("Growing", "T-Broiler"))
 		self.assertIn(grow["location"], self.setup["grow_slots"])
+
+		self.assertEqual((now["sold"], now["deaths"], now["alive"]), (100, 5, 395))
+
+	def test_today_counts_future_dated_invoices(self):
+		"""Today's figures are the desk's: an invoice dated ahead still counts, as it always did."""
+		receive_chicks(500, "2026-12-01", rate=1.0)
+		with freeze_time("2026-12-03 12:00:00"):
+			self._direct_invoice("2027-02-01", qty=10, rate=20)
+			self.assertEqual(batch_metrics(CODE, "2026-12-03")["cost_to_date"], 700)
+			self.assertEqual(batch_metrics(CODE)["cost_to_date"], 700)
+		with freeze_time("2026-12-05 12:00:00"):
+			# a past date leaves it out
+			self.assertEqual(batch_metrics(CODE, "2026-12-03")["cost_to_date"], 500)
+
+	def _direct_invoice(self, on, qty, rate):
+		invoice = frappe.get_doc(
+			{
+				"doctype": "Purchase Invoice",
+				"company": self.setup["company"],
+				"supplier": self.setup["supplier"],
+				"posting_date": on,
+				"set_posting_time": 1,
+				"due_date": on,
+				"items": [{"item_code": "T-Feed", "qty": qty, "rate": rate, "project": CODE}],
+			}
+		)
+		invoice.insert(ignore_permissions=True)
+		invoice.submit()
+		return invoice
+
+	def test_order_level_invoice_as_of(self):
+		"""Receipts of one order line, billed from the order: each date sees only what was received
+		and billed by then."""
+		from erpnext.buying.doctype.purchase_order.purchase_order import (
+			make_purchase_invoice,
+			make_purchase_receipt,
+		)
+
+		receive_chicks(500, "2026-12-01", rate=1.0)
+
+		def dated(doc, on):
+			doc.set_posting_time = 1
+			doc.posting_date = on
+			if doc.doctype == "Purchase Invoice":
+				doc.due_date = on
+			return doc
+
+		with freeze_time("2026-12-10 12:00:00"):
+			po = frappe.get_doc(
+				{
+					"doctype": "Purchase Order",
+					"company": self.setup["company"],
+					"supplier": self.setup["supplier"],
+					"transaction_date": "2026-12-10",
+					"schedule_date": "2026-12-10",
+					"items": [
+						{
+							"item_code": "T-Feed",
+							"qty": 10,
+							"rate": 20,
+							"project": CODE,
+							"schedule_date": "2026-12-10",
+							"warehouse": self.setup["brooder_slots"][0],
+						}
+					],
+				}
+			)
+			po.insert()
+			po.submit()
+		for on, qty in (("2026-12-10", 6), ("2026-12-12", 4)):
+			with freeze_time(f"{on} 12:00:00"):
+				pr = dated(make_purchase_receipt(po.name), on)
+				pr.items[0].qty = qty
+				pr.items[0].project = CODE
+				pr.insert()
+				pr.submit()
+			if on == "2026-12-10":
+				with freeze_time("2026-12-11 12:00:00"):
+					pi = dated(make_purchase_invoice(po.name), "2026-12-11")
+					pi.items[0].qty = 6
+					pi.items[0].project = CODE
+					pi.items[0].pr_detail = None
+					pi.items[0].purchase_receipt = None
+					pi.insert()
+					pi.submit()
+
+		# the 6 received, not yet billed
+		self.assertEqual(cost_as_of([CODE], "2026-12-10"), {CODE: 620})
+		# billed 6 of the 6 received so far: the later receipt doesn't dilute the bill yet
+		self.assertEqual(cost_as_of([CODE], "2026-12-11"), {CODE: 620})
+		# 6 billed (120) + 4 of 10 received still unbilled (80)
+		self.assertEqual(cost_as_of([CODE], "2026-12-12"), {CODE: 700})
 
 	def test_cost_counts_receipt_then_invoice_difference_on_invoice_date(self):
 		receive_chicks(500, "2026-12-01", rate=1.0)

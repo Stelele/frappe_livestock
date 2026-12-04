@@ -317,3 +317,30 @@ class TestBatchApi(ERPNextTestSuite):
 			self.assertTrue(batch_api.housing_overview()["houses"])
 		finally:
 			frappe.set_user("Administrator")
+
+	def test_cancelled_batch_overview_keeps_its_location(self):
+		receipt = receive_chicks(500, "2026-12-01")
+		slot = frappe.db.get_value("Project", CODE, "livestock_slot")
+		with freeze_time("2026-12-03 12:00:00"):
+			frappe.get_doc("Purchase Receipt", receipt).cancel()
+			overview = batch_api.batch_overview(CODE)
+		self.assertEqual((overview["status"], overview["location"]), ("Cancelled", slot))
+
+	def test_batch_overview_counts_future_dated_invoice(self):
+		receive_chicks(500, "2026-12-01", rate=1.0)
+		with freeze_time("2026-12-03 12:00:00"):
+			invoice = frappe.get_doc(
+				{
+					"doctype": "Purchase Invoice",
+					"company": self.setup["company"],
+					"supplier": self.setup["supplier"],
+					"posting_date": "2027-02-01",
+					"set_posting_time": 1,
+					"due_date": "2027-02-01",
+					"items": [{"item_code": "T-Feed", "qty": 10, "rate": 20, "project": CODE}],
+				}
+			)
+			invoice.insert(ignore_permissions=True)
+			invoice.submit()
+			overview = batch_api.batch_overview(CODE)
+		self.assertEqual(overview["cost_to_date"], 700)

@@ -151,8 +151,9 @@ def batch_metrics(project: str, as_of: str | None = None) -> dict:
 	"""Headline numbers of one batch as of `as_of`: documents dated after it are left out, and its
 	status, stage and location are rebuilt from the stay history.
 
-	Without `as_of` every document counts and status, stage and location are the Project's own:
-	the batch as it stands today.
+	`as_of` of today or later (or none) is the batch as it stands now, exactly as the desk shows it:
+	every document counts and status, stage and location are the Project's own. `as_of` only sets
+	age and week then.
 	"""
 	batch = frappe.db.get_value(
 		"Project",
@@ -176,13 +177,15 @@ def batch_metrics(project: str, as_of: str | None = None) -> dict:
 	ended_on = batch.livestock_ended_on
 
 	age_days = max(date_diff(as_of or today(), getdate(batch.livestock_placement_date)), 0)
-	if as_of:
-		state = history.snapshot(project, as_of)
+	# only a past date is rebuilt: today's view is the live one (no cut-off, the Project's own fields)
+	cut = as_of if as_of and getdate(as_of) < getdate(today()) else None
+	if cut:
+		state = history.snapshot(project, cut)
 		status, stage, location = state["status"], state["stage"], state["location"]
 		if status == "Completed":
 			# sold out: the batch is nowhere, as the desk shows it
 			location = None
-		if ended_on and getdate(ended_on) > getdate(as_of):
+		if ended_on and getdate(ended_on) > getdate(cut):
 			ended_on = None
 	else:
 		status, location = batch.livestock_status, current_location(project)
@@ -193,10 +196,10 @@ def batch_metrics(project: str, as_of: str | None = None) -> dict:
 			stage = "Selling" if status in ("Selling", "Completed") else None
 	stage_label = stage if stage and status in ("Growing", "Selling") else status
 
-	deaths = _card_deaths(project, as_of) + (_selling_deaths(project, final_item, as_of) if final_item else 0)
-	sold, revenue = _sales(project, final_item, as_of) if final_item else (0.0, 0.0)
+	deaths = _card_deaths(project, cut) + (_selling_deaths(project, final_item, cut) if final_item else 0)
+	sold, revenue = _sales(project, final_item, cut) if final_item else (0.0, 0.0)
 	alive = max(placed - deaths - sold, 0)
-	cost = cost_as_of([project], as_of)[project]
+	cost = cost_as_of([project], cut)[project]
 	return {
 		"code": batch.name,
 		"template": batch.livestock_template,
