@@ -371,11 +371,13 @@ Lookups for the modal (`methods=["GET"]`):
 ### 12.4 Cancel and amend
 - `cancel_livestock_purchase` and `amend_livestock_purchase` refuse a Purchase Invoice without
   `livestock_purchase`, with "this is a general purchase".
-- awesome_dashboard's `cancel_full_purchase` and `amend_full_purchase` must not be used on a
-  livestock purchase. An amend there would rebuild the chain without batch links. frappe_livestock
-  can't change awesome_dashboard, so the hand-over document makes the dashboard route by the
-  `livestock_purchase` flag. As a backstop, the app refuses to submit a Purchase Receipt or Invoice
-  amended from a livestock purchase unless it was created by the livestock endpoint.
+- awesome_dashboard's `amend_full_purchase` must not be used on a livestock purchase: it would
+  rebuild the chain without batch links. (Its `cancel_full_purchase` is harmless: cancelling loses
+  nothing, and the receipt-cancel rule still applies.) frappe_livestock can't change
+  awesome_dashboard, so the hand-over document makes the dashboard route by the `livestock_purchase`
+  flag. As a backstop, the app refuses to save a Purchase Invoice whose `amended_from` is a
+  livestock purchase unless the livestock endpoint created it. awesome_dashboard's amend sets
+  `amended_from` and rolls back its whole transaction on an error, so the old chain survives.
 - A purchase whose chicks started a batch can be cancelled or amended only while that batch has no
   activity (the existing receipt-cancel rule). The amend checks this **before** cancelling anything
   and refuses with the same message, so a refused amend leaves every document as it was.
@@ -401,7 +403,8 @@ Lookups for the modal (`methods=["GET"]`):
   row naming a batch alongside chicks, a future date, a duplicate invoice number, no free side.
 - Cancel and amend: an input purchase; a chick purchase before any activity (batch cancelled, new
   batch on amend); a chick purchase after activity (refused, nothing changed); a general purchase
-  refused; the amended-document backstop.
+  refused; awesome_dashboard's amend on a livestock purchase is refused and
+  leaves the old chain in place.
 
 ## 13. Left to the builder
 
