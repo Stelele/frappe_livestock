@@ -180,6 +180,55 @@ def make_three_stage_setup() -> dict:
 	return {**setup, "template": template}
 
 
+OTHER_COMPANY = "_Test Company 1"
+
+
+def other_company() -> str:
+	"""A second company on the site (ERPNext's test bootstrap makes `_Test Company 1`; made if missing)."""
+	if not frappe.db.exists("Company", OTHER_COMPANY):
+		main = frappe.get_cached_doc("Company", _company())
+		frappe.get_doc(
+			{
+				"doctype": "Company",
+				"company_name": OTHER_COMPANY,
+				"abbr": "_TC1",
+				"country": main.country,
+				"default_currency": main.default_currency,
+				"chart_of_accounts": "Standard",
+			}
+		).insert(ignore_permissions=True)
+	return OTHER_COMPANY
+
+
+def bare_batch(
+	name: str,
+	placement_date: str,
+	status: str = "Growing",
+	ended_on: str | None = None,
+	company: str | None = None,
+	qty: int = 100,
+) -> str:
+	"""A batch Project with only its livestock fields (no receipt, stays or stock); returns its name."""
+	existing = frappe.db.get_value("Project", {"project_name": name})
+	if existing:
+		return existing
+	doc = frappe.get_doc(
+		{
+			"doctype": "Project",
+			"project_name": name,
+			"company": company or _company(),
+			"livestock_template": make_broiler_setup()["template"],
+			"livestock_placement_date": placement_date,
+			"livestock_placed_qty": qty,
+			"livestock_status": status,
+			"livestock_stage_idx": 0,
+			"livestock_ended_on": ended_on,
+		}
+	)
+	doc.insert(ignore_permissions=True)
+	return doc.name
+
+
 def receive_chicks(qty: int, posting_date: str, rate: float = 1.0, item_code: str = "T-Day-Old Chick") -> str:
 	"""Submit a Purchase Receipt of a template's stocking item (the broiler's by default); returns its name."""
 	setup = make_broiler_setup()
