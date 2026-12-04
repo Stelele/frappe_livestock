@@ -2,7 +2,7 @@ import frappe
 from erpnext.tests.utils import ERPNextTestSuite
 from frappe.tests import IntegrationTestCase
 
-from frappe_livestock.install import after_install
+from frappe_livestock.install import after_install, after_migrate
 from frappe_livestock.tests.factories import make_broiler_setup
 
 
@@ -12,6 +12,27 @@ class TestInstall(IntegrationTestCase):
 		after_install()
 		self.assertEqual(frappe.db.get_single_value("Manufacturing Settings", "disable_capacity_planning"), 1)
 		self.assertTrue(frappe.get_meta("Job Card").has_field("livestock_mortality"))
+
+	def test_after_migrate_shows_purchase_row_project(self):
+		# the batch picker lives in the row's accounting dimensions section, hidden while they are off
+		from erpnext.accounts.doctype.accounts_settings.accounts_settings import (
+			toggle_accounting_dimension_sections,
+		)
+
+		frappe.db.set_single_value("Accounts Settings", "enable_accounting_dimensions", 0)
+		toggle_accounting_dimension_sections(True)
+		frappe.clear_cache(doctype="Purchase Receipt Item")
+		self.assertTrue(
+			frappe.get_meta("Purchase Receipt Item").get_field("accounting_dimensions_section").hidden
+		)
+
+		after_migrate()
+
+		self.assertEqual(frappe.db.get_single_value("Accounts Settings", "enable_accounting_dimensions"), 1)
+		frappe.clear_cache(doctype="Purchase Receipt Item")
+		self.assertFalse(
+			frappe.get_meta("Purchase Receipt Item").get_field("accounting_dimensions_section").hidden
+		)
 
 
 class TestFactory(ERPNextTestSuite):

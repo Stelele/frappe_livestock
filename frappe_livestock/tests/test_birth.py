@@ -53,6 +53,47 @@ class TestBirth(ERPNextTestSuite):
 			(self.a, 500, CODE),
 		)
 
+	def test_batch_typed_into_receipt_dialog_is_replaced(self):
+		# ERPNext's Add Batch Nos dialog saves a bundle for the user's own batch number on the row
+		from erpnext.stock.doctype.batch.batch import get_batch_qty
+		from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+			make_serial_batch_bundle,
+		)
+
+		item = "T-Day-Old Chick"
+		if not frappe.db.exists("Batch", "T-HATCH-1"):
+			frappe.get_doc({"doctype": "Batch", "batch_id": "T-HATCH-1", "item": item}).insert(
+				ignore_permissions=True
+			)
+		bundle = make_serial_batch_bundle(
+			{
+				"item_code": item,
+				"warehouse": self.setup["selling_warehouse"],
+				"voucher_type": "Purchase Receipt",
+				"qty": 500,
+				"rate": 1,
+				"batches": frappe._dict({"T-HATCH-1": 500}),
+				"company": self.setup["company"],
+				"do_not_submit": True,
+			}
+		)
+		pr = frappe.get_doc(
+			{
+				"doctype": "Purchase Receipt",
+				"company": self.setup["company"],
+				"supplier": self.setup["supplier"],
+				"posting_date": "2026-12-01",
+				"set_posting_time": 1,
+				"items": [{"item_code": item, "qty": 500, "rate": 1, "serial_and_batch_bundle": bundle.name}],
+			}
+		)
+		pr.insert(ignore_permissions=True)
+		pr.submit()
+
+		self.assertEqual(pr.items[0].batch_no, f"{CODE}-DOC")
+		self.assertEqual(get_batch_qty(f"{CODE}-DOC", self.a), 500)
+		self.assertFalse(get_batch_qty("T-HATCH-1"))
+
 	def test_receipt_creates_stage_work_orders(self):
 		receive_chicks(500, "2026-12-01")
 		plan = frappe.db.get_value("Project", CODE, "livestock_production_plan")

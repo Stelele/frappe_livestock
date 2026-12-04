@@ -41,9 +41,11 @@ bench --site $SITE migrate
    sync when you edit it.
 5. **Livestock Settings**: company and *Stage Reminder Days* (how long after the expected date a
    move reminder turns "Overdue").
-6. **Accounts Settings**: tick *Enable Accounting Dimensions*. ERPNext hides the purchase rows'
-   *Project* field (where you pick the batch) until this is on.
-7. **POS.** Set the POS Profile's warehouse to the template's *Selling Warehouse*.
+
+   Installing or migrating the app also switches on *Accounts Settings → Enable Accounting
+   Dimensions*: ERPNext hides the purchase rows' *Project* field (where you pick the batch) until
+   it is on. Leave it on.
+6. **POS.** Set the POS Profile's warehouse to the template's *Selling Warehouse*.
 
 ### Daily use
 

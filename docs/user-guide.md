@@ -93,16 +93,12 @@ Open **Livestock → Livestock Settings**:
 
 ![Livestock Settings](images/settings.png)
 
-### 1.6 Let purchase rows pick a batch
+**Accounting dimensions.** You choose which batch feed and medicine are for in each purchase
+row's **Project** field.
+ERPNext only shows that field while **Accounts Settings → Enable Accounting Dimensions** is
+ticked, so the app ticks it when it is installed or updated. Leave it on.
 
-You choose which batch feed and medicine are for in each purchase row's **Project** field.
-ERPNext hides that field until accounting dimensions are switched on. Open
-**Accounts Settings**, tick **Enable Accounting Dimensions** and save. This needs the
-Accounts Manager or System Manager role.
-
-![Accounts Settings: Enable Accounting Dimensions](images/accounting-dimensions.png)
-
-### 1.7 Point of sale
+### 1.6 Point of sale
 
 If you sell at a POS, set the POS Profile's **Warehouse** to the farm shop.
 
@@ -115,8 +111,7 @@ the stocking item: quantity and price. You can leave the warehouse as it is.
 
 ![A Purchase Receipt for 500 day-old chicks](images/receive-chicks.png)
 
-Because the chick item has batch numbers, ERPNext may open an **Add Batch Nos** window when you
-enter the quantity. Close it: the app creates the batch itself.
+You don't enter a batch number: the app creates and names the batch itself.
 
 When you **submit** the receipt, the app:
 

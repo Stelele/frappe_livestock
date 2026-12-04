@@ -108,9 +108,18 @@ def _place(doc, row, template) -> None:
 	housing.occupy(slot, code)
 	row.project = code
 	row.warehouse = slot
+	_drop_typed_batch(row)
 	row.use_serial_batch_fields = 1
 	row.batch_no = ensure_batch(stage_batch_id(code, row.item_code, template), row.item_code, code)
 	doc.reset_default_field_value("set_warehouse", "items", "warehouse")
+
+
+def _drop_typed_batch(row) -> None:
+	"""The batch number is the app's: discard one typed into ERPNext's Add Batch Nos dialog."""
+	bundle = row.serial_and_batch_bundle
+	row.serial_and_batch_bundle = None
+	if bundle and frappe.db.get_value("Serial and Batch Bundle", bundle, "docstatus") == 0:
+		frappe.delete_doc("Serial and Batch Bundle", bundle, ignore_permissions=True, force=True)
 
 
 def on_receipt_submit(doc, method=None):
