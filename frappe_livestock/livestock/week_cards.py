@@ -349,14 +349,15 @@ def week_summaries(project: str, today: str, weeks: int, as_of: str | None = Non
 	"""
 	on = getdate(as_of or today)
 	past = bool(as_of) and getdate(as_of) < getdate(today)
-	moves, last = _stage_ends(project) if as_of else ({}, {})
+	# the stage ends only matter before today: on the day itself a submitted card is closed as of now
+	moves, last = _stage_ends(project) if past else ({}, {})
 	rows = []
 	for week in range(1, weeks + 1):
 		card = _week_card(project, week)
 		start, end = week_bounds(project, week)
 		if as_of and start > get_datetime(on):
 			status = "Upcoming"
-		elif card and card.docstatus == 1 and (not as_of or _closed_on(card, end, moves, last) <= on):
+		elif card and card.docstatus == 1 and (not past or _closed_on(card, end, moves, last) <= on):
 			status = "Closed"
 		elif card and start <= get_datetime(on):
 			status = "Open"

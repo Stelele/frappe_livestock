@@ -209,7 +209,7 @@ def bare_batch(
 	qty: int = 100,
 ) -> str:
 	"""A batch Project with only its livestock fields (no receipt, stays or stock); returns its name."""
-	existing = frappe.db.get_value("Project", {"project_name": name})
+	existing = frappe.db.get_value("Project", {"project_name": name, "company": company or _company()})
 	if existing:
 		frappe.db.set_value(
 			"Project",

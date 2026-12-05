@@ -552,6 +552,8 @@ def amend_livestock_purchase(
 	_check_cancellable(chain)
 
 	def amend():
+		# repeat inside the savepoint: a death logged since the pre-check is seen here too
+		_check_cancellable(chain)
 		_cancel_chain(chain)
 		return _build_chain(plan, key.strip(), amended_from=purchase_invoice)
 
