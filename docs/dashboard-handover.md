@@ -285,6 +285,9 @@ The active batches for the per-row picker, with a ready-made label.
 
 ### 3.5 `create_livestock_purchase`
 
+> The write and move-preview examples (3.5–3.10) were captured before the farm's re-seed, so their
+> figures may not match a fresh seed; the response shapes are what matter.
+
 ```
 POST frappe_livestock.api.purchase.create_livestock_purchase
   company, supplier, items, key,
@@ -445,10 +448,11 @@ of `free_sides`; it must be omitted for the move to selling.
 
 ### 3.11 Retries
 
-Every write takes a `key` (the caller's id for that action, 1–100 characters). Store it on the
-action, not the form: a retry with the same key returns the first call's result and writes nothing.
-Reusing a key for a different batch or action is refused. The repeat call returns exactly the first
-response — for `log_deaths` the example above, unchanged, even though no second death was recorded.
+Every write except `cancel_livestock_purchase` takes a `key` (the caller's id for that action,
+1–100 characters). Store it on the action, not the form: a retry with the same key returns the
+first call's result and writes nothing. Reusing a key for a different batch or action is refused.
+The repeat call returns exactly the first response — for `log_deaths` the example above, unchanged,
+even though no second death was recorded.
 
 ### 3.12 Errors
 
@@ -457,20 +461,21 @@ Frappe returns HTTP 417 for a validation error and 403 for a permission error. T
 
 | Called | Condition | Message |
 | --- | --- | --- |
-| any read | `from_date > to_date` | `From date 2026-12-05 is after to date 2026-12-01` |
-| any read | date not `YYYY-MM-DD` | `From date must be a date written as YYYY-MM-DD, not 01-12-2026` |
+| the three period reads | `from_date > to_date` | `From date 2026-12-05 is after to date 2026-12-01` |
+| the three period reads | date not `YYYY-MM-DD` | `From date must be a date written as YYYY-MM-DD, not 01-12-2026` |
 | `farm_overview` | bad `grouping` | `Grouping must be one of day, week, month, quarter, not year` |
 | `batch_detail` | not a livestock batch | `NOPE is not a livestock batch` |
-| any read | no Company read | `Not permitted` (403) |
+| the three period reads and purchase lookups | no Company read | `Not permitted` (403) |
 | `log_deaths` | not a whole number | `Deaths must be a whole number` |
 | `log_deaths` | zero | `Deaths must be more than 0` |
 | `log_deaths` | future date | `Deaths cannot be logged for a future date` |
 | `log_deaths` | more than alive | `Only 487 birds are alive in batch T-BRL-2026-11-05` |
 | `log_deaths` | closed week's date | `Week 4 is already closed` |
 | `log_deaths` | inactive batch | `Batch T-BRL-2026-11-05 is not active` |
-| `move_preview` / `confirm_move` | no move due | `No move is due for batch T-BRL-2026-11-07` |
+| `confirm_move` | no move due | `No move is due for batch T-BRL-2026-11-07` |
 | `confirm_move` | side missing | `Choose a side of T-Grow House for batch T-BRL-2026-11-07` |
 | `confirm_move` | side taken | `T-Grow Side A - _TC is not a free side of T-Grow House` |
+| `confirm_move` | side given for the move to selling | `The move to selling takes no side` |
 | `confirm_move` | future date | `A stage move cannot be booked for a future date` |
 | `create_livestock_purchase` | non-livestock item | `_Test Item is not a livestock item: use a general purchase for _Test Item` |
 | `create_livestock_purchase` | future invoice date | `The invoice date 2027-01-01 is in the future` |
@@ -480,8 +485,8 @@ Frappe returns HTTP 417 for a validation error and 403 for a permission error. T
 | chick purchase | no free side | `No free slot in house role T-Brooder` |
 | `cancel_livestock_purchase` / `amend_livestock_purchase` | general purchase | `ACC-PINV-2026-00006: this is a general purchase` |
 | `cancel_livestock_purchase` / `amend_livestock_purchase` | not submitted | `Purchase Invoice ACC-PINV-2026-00006 is not submitted` |
-| any write | key reused differently | `Request key doc-log-deaths-1 was already used for a different request` |
-| any write | key missing/too long | `A request key of 1 to 100 characters is required` |
+| keyed writes | key reused differently | `Request key doc-log-deaths-1 was already used for a different request` |
+| keyed writes | key missing/too long | `A request key of 1 to 100 characters is required` |
 
 For a write refused by permissions, show ERPNext's `Not permitted` message.
 
@@ -499,7 +504,7 @@ The global filter period maps directly to the arguments:
 
 `to_date` may be in the future for "this week" or "this month".
 
-Every read response has:
+The three period reads (`farm_overview`, `batches_in_period`, `batch_detail`) have:
 
 ```json
 "period": {"from_date": "2026-11-01", "to_date": "2026-11-30", "as_of": "2026-11-30", "is_past": true}
