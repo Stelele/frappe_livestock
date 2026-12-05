@@ -134,7 +134,7 @@ def _rows(items) -> list[dict]:
 	return rows
 
 
-def _check_chicks(row: dict, company: str, freeing_slot: str | None) -> None:
+def _check_chicks(row: dict, company: str, freeing_slot: str | None, on: str) -> None:
 	if row["batch"]:
 		frappe.throw(_("Row {0}: chicks start a new batch, so they can't name one").format(row["idx"]))
 	if flt(row["qty"]) != cint(row["qty"]):
@@ -146,9 +146,12 @@ def _check_chicks(row: dict, company: str, freeing_slot: str | None) -> None:
 			_("Chick item {0} belongs to another company, not {1}").format(row["item_code"], company)
 		)
 	role = template.stages[0].house_role
-	# an amend frees its own batch's side before placing the new one
-	if not housing.free_slot(role, company) and freeing_slot not in housing.slots_for_role(role, company):
-		housing.pick_free_slot(role, company)  # throws the desk's "No free slot" message
+	# an amend frees its own batch's side before placing the new one; the check is date-aware so it
+	# agrees with the dated refusal `birth.place_batch` makes at submit
+	if not housing.free_slot(role, company, on_date=on) and freeing_slot not in housing.slots_for_role(
+		role, company
+	):
+		housing.pick_free_slot(role, company, on_date=on)  # throws the desk's "No free slot" message
 
 
 def _check_batch_row(row: dict, company: str, on) -> None:
@@ -212,7 +215,7 @@ def _plan(
 		frappe.throw(_("A livestock purchase can have only one chick row: it starts one batch"))
 	for row in rows:
 		if row["kind"] == "chicks":
-			_check_chicks(row, company, freeing_slot)
+			_check_chicks(row, company, freeing_slot, on)
 		elif chicks:
 			template = chicks[0]["template"]
 			if row["batch"]:
