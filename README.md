@@ -5,6 +5,8 @@ stage is a Work Order; each week is a Job Card; deaths are the Work Order's proc
 ordinary POS or Sales Invoices. The app only creates and links those documents. ERPNext stays the
 ledger, so stock, valuation, project costing and the Gross Profit report work as usual.
 
+**New here? Read the [user guide](docs/user-guide.md)**: setup and daily use, with screenshots.
+
 ### Installation
 
 Targets **Frappe v16 and ERPNext v16** (ERPNext is installed as a `required_apps` dependency).
@@ -37,8 +39,12 @@ bench --site $SITE migrate
 
    Saving the template generates one Operation per week and one BOM per stage, and keeps them in
    sync when you edit it.
-5. **Livestock Settings**: company, default template, and *Stage Reminder Days* (how long after the
-   expected date a move reminder turns "Overdue").
+5. **Livestock Settings**: company and *Stage Reminder Days* (how long after the expected date a
+   move reminder turns "Overdue").
+
+   Installing or migrating the app also switches on *Accounts Settings → Enable Accounting
+   Dimensions*: ERPNext hides the purchase rows' *Project* field (where you pick the batch) until
+   it is on. Leave it on.
 6. **POS.** Set the POS Profile's warehouse to the template's *Selling Warehouse*.
 
 ### Daily use
@@ -74,7 +80,8 @@ The *Livestock* workspace shows active batches, birds alive, moves due and a hou
 - On a confirmed move: closes the stage's cards, consumes the feed and medicine sitting in the
   slot into the stage's cost, converts the birds with process loss equal to the deaths logged in
   that stage, moves them to a free slot of the next house (or to the selling warehouse), frees the
-  old slot and starts the next stage.
+  old slot and starts the next stage. On the move to selling, the last slot stays the batch's
+  until it sells out.
 - On every sale: stamps each invoice row's project from its batch, so revenue lands on the batch.
 - When the last bird is sold or dies: writes off feed bought while selling to the batch, marks the
   Project Completed and frees the slot.
@@ -90,7 +97,8 @@ Loss on a batch only ever comes from logged deaths.
   Job Cards are built from.
 - Slot Workstations have a production capacity of 2, so a batch leaving a slot and the next one
   arriving can overlap on the handover day.
-- Moves need the Manufacturing User, Stock Manager or System Manager role.
+- Moves need the Manufacturing User, Stock Manager or System Manager role. Everyone using the app
+  also needs Projects User, since batches are Projects.
 
 ### Tests
 

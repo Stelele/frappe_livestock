@@ -106,7 +106,8 @@ class TestMetrics(ERPNextTestSuite):
 		self.assertEqual(m["alive"], 395)
 		self.assertEqual(m["revenue"], 500)
 		self.assertEqual(m["profit"], -200)
-		self.assertEqual(m["cost_per_bird"], round(700 / 395, 2))
+		# Sold birds keep their share of the cost; dead ones spread theirs over the rest.
+		self.assertEqual(m["cost_per_bird"], round(700 / (395 + 100), 2))
 		self.assertEqual(m["est_mortality_loss"], round(5 * 700 / 500, 2))
 		self.assertEqual((m["code"], m["status"], m["stage_label"]), (CODE, "Selling", "Selling"))
 		self.assertEqual(m["age_days"], 52)
