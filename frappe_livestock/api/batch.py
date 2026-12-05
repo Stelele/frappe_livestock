@@ -219,7 +219,7 @@ def housing_overview() -> dict:
 def birds_alive_card(filters=None) -> dict:
 	"""Number Card: birds alive across all active batches."""
 	_require(UI_ROLES)
-	alive = sum(batch_metrics(b["project"])["alive"] for b in _readable_batches())
+	alive = sum(batch_metrics(b["project"], today())["alive"] for b in _readable_batches())
 	return {"value": alive, "fieldtype": "Int"}
 
 
