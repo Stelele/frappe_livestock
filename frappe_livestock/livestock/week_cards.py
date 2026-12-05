@@ -363,6 +363,12 @@ def week_summaries(project: str, today: str, weeks: int, as_of: str | None = Non
 		else:
 			status = "Upcoming"
 		tasks = card.get("livestock_week_tasks") if card else []
+		if card and as_of:
+			deaths = sum(
+				cint(row.qty) for row in card.get("livestock_mortality") or [] if getdate(row.date) <= on
+			)
+		else:
+			deaths = deaths_in_card(card) if card else 0
 		rows.append(
 			{
 				"week": week,
@@ -372,7 +378,7 @@ def week_summaries(project: str, today: str, weeks: int, as_of: str | None = Non
 				"status": status,
 				"tasks_done": None if past else sum(1 for t in tasks if t.done),
 				"tasks_total": len(tasks),
-				"deaths": deaths_in_card(card) if card else 0,
+				"deaths": deaths,
 				"attachments": _attachments(card.name) if card else [],
 			}
 		)

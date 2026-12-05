@@ -210,6 +210,18 @@ class TestWeekCards(ERPNextTestSuite):
 		self.assertEqual((later[0]["status"], later[0]["tasks_done"]), ("Closed", 0))
 		self.assertEqual(week_summaries(CODE, "2026-12-10", 7)[0]["status"], "Closed")
 
+	def test_week_deaths_cut_to_as_of(self):
+		receive_chicks(500, "2026-12-01")
+		name = self._card(CODE, 1)
+		self._log_deaths(name, 2, "2026-12-03")
+		self._log_deaths(name, 5, "2026-12-10")
+
+		weeks = week_summaries(CODE, "2026-12-10", 7, as_of="2026-12-05")
+
+		self.assertEqual(weeks[0]["deaths"], 2)
+		# the desk path (no as_of) still counts the whole card
+		self.assertEqual(week_summaries(CODE, "2026-12-10", 7)[0]["deaths"], 7)
+
 	def test_week_close_rebuilt_from_stage_move(self):
 		receive_chicks(500, "2026-12-01")
 		with freeze_time("2026-12-16 12:00:00"):

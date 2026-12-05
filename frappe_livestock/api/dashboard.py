@@ -617,8 +617,9 @@ def confirm_move(batch: str, posting_date: str, key: str, side: str | None = Non
 	_require_dashboard(STAGE_CHANGE_ROLES)
 	_require_project(batch, "write")
 	key = validate_key(key)
+	# a malformed date is refused before the key is looked up, so it can't match a stored date
+	posting_date = str(_date_arg(posting_date, _("Posting date")))
 	if check_key(key, "confirm_move", batch) is None:
-		posting_date = str(_date_arg(posting_date, _("Posting date")))
 		preview = _move_preview(batch, today())
 		if not preview:
 			frappe.throw(_("No move is due for batch {0}").format(batch))

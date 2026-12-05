@@ -76,7 +76,7 @@ def _number(value, label: str, item_code: str) -> float:
 	if not isinstance(value, bool):
 		try:
 			number = float(value)
-		except TypeError, ValueError:
+		except (TypeError, ValueError):  # fmt: skip
 			pass
 	if number is None or not math.isfinite(number):
 		frappe.throw(_("{0} for {1} must be a number").format(label, item_code))
