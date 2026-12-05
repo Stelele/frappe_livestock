@@ -271,8 +271,25 @@ passing unchanged; new tests cover past dates.
 - `batch_detail` checks read permission on that Project.
 - No desk role check: the reporting user needs only read access to Project and Company. The rest of
   the data is read with SQL inside the method, the same way `awesome_dashboard` reads it.
-- The user guide's roles table gains a row: "See the dashboard livestock pages: read access to
-  Project (e.g. Projects User) for the dashboard's reporting user."
+- The user guide's roles table gains a row: "See the dashboard livestock pages: the Awesome
+  Dashboard User role" (§9.1).
+
+### 9.1 The dashboard role (owner decision, 2026-12-05)
+awesome_dashboard creates the role **Awesome Dashboard User** and grants it what its own pages need.
+frappe_livestock adds what the livestock methods need to **that same role**, so one role covers
+every dashboard page:
+- Done from this app, on `after_install` and `after_migrate`, only when awesome_dashboard is
+  installed (and the role exists). It uses the same grant pattern as awesome_dashboard's
+  `ensure_dashboard_permissions` (`frappe.permissions.add_permission` /
+  `update_permission_property`, never Custom DocPerm fixtures), so standard roles keep their
+  access. Idempotent.
+- The grants are the doctype permissions every livestock dashboard method needs, read and write:
+  Project, Job Card, Work Order, Production Plan, Stock Entry, Batch, BOM, Workstation, Livestock
+  Template, Livestock Settings, and anything else the chain touches that awesome_dashboard doesn't
+  already grant. The exact list is pinned by a test that runs every dashboard method as a user holding
+  only this role.
+- Every dashboard method accepts this role wherever it checked desk roles (§13.3). Desk methods keep
+  their desk role checks unchanged.
 
 ## 10. Testing
 
@@ -444,6 +461,7 @@ These are writes, so they follow the desk's roles, not just read access:
   System Manager), plus write access to the Project.
 - The livestock purchase methods: Purchase Manager or System Manager, plus the rights ERPNext checks
   on each document in the chain.
+- In every case, the **Awesome Dashboard User** role (§9.1) is enough on its own.
 
 The dashboard's read-only reporting user can't call any of these. In the dashboard's security
 design, writes go through the operations user, which only Admins get. The hand-over document says

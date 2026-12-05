@@ -234,6 +234,25 @@
 - [ ] **Step 4: Run** `bench --site livestock_test.localhost migrate`, then `test_dashboard_api` and `test_api`. Expected: PASS.
 - [ ] **Step 5: Commit** `feat: log deaths and confirm moves from the dashboard, retry-safe`.
 
+### Task 7b: The dashboard role
+
+**Files:**
+- Create: `frappe_livestock/livestock/dashboard_role.py`
+- Modify: `frappe_livestock/install.py` (`after_install`, `after_migrate` call `ensure_dashboard_role_permissions()`), `frappe_livestock/api/dashboard.py`, `frappe_livestock/api/purchase.py` (role checks)
+- Test: create `frappe_livestock/tests/test_dashboard_role.py`
+
+**Interfaces:**
+- Produces: `DASHBOARD_ROLE = "Awesome Dashboard User"`; `LIVESTOCK_DASHBOARD_PERMISSIONS: dict[str, dict]` (doctype → ptypes); `ensure_dashboard_role_permissions() -> None` (no-op unless awesome_dashboard is installed and the role exists); `has_dashboard_role() -> bool`.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `test_role_gets_livestock_permissions`: after `ensure_dashboard_role_permissions()`, the role has every ptype in `LIVESTOCK_DASHBOARD_PERMISSIONS`. System Manager's existing permissions on those doctypes are unchanged, and running it twice changes nothing.
+  - `test_dashboard_role_alone_runs_every_method`: a user whose only role is Awesome Dashboard User can call `farm_overview`, `batches_in_period`, `batch_detail`, `log_deaths`, `move_preview`, `confirm_move`, `create_livestock_purchase` (chicks + feed), `amend_livestock_purchase` and `cancel_livestock_purchase`.
+  - `test_without_awesome_dashboard_nothing_is_granted`: with the role absent, the function does nothing and raises nothing.
+- [ ] **Step 2: Run** `test_dashboard_role`. Expected: FAIL.
+- [ ] **Step 3: Implement**, following awesome_dashboard's `ensure_dashboard_permissions` grant pattern (add_permission / update_permission_property, never Custom DocPerm fixtures). The dashboard methods' role checks accept `DASHBOARD_ROLE`; the desk methods are unchanged.
+- [ ] **Step 4: Run** `test_dashboard_role`, `test_dashboard_api`, `test_dashboard_purchase` and `test_api`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat: the dashboard role covers the livestock pages`.
+
 ### Task 8: Desk on the shared core, and documentation
 
 **Files:**
@@ -246,7 +265,7 @@
 - [ ] **Step 2:** Write `docs/dashboard-handover.md` with the eight parts in §11 order, following the `mattpocock-skills:writing-for-agents` skill (load it first). Its example responses are copied from real output: load the demo farm with `bench --site livestock_test.localhost execute frappe_livestock.tests.factories.demo_batch`, call each method with `bench execute`, and paste trimmed responses. Include the §12.5 and §13.4 flows and the `livestock_purchase` routing rule for the purchase list.
 - [ ] **Step 3:** In the user guide's roles table, add two rows:
   - "See the dashboard livestock pages | read access to Project and Company (e.g. Projects User) for the dashboard's reporting user"
-  - "Log deaths, confirm moves or make livestock purchases from the dashboard | the same roles as in ERPNext, on the dashboard's operations user"
+  - "Log deaths, confirm moves or make livestock purchases from the dashboard | the Awesome Dashboard User role"
 - [ ] **Step 4: Run** `ruff check frappe_livestock && ruff format --check frappe_livestock`, then the full suite: `bench --site livestock_test.localhost run-tests --app frappe_livestock`. Expected: all pass.
 - [ ] **Step 5: Commit** `docs: dashboard hand-over and roles` (and `refactor: desk metrics on the shared core` separately if Step 1 changed code).
 
