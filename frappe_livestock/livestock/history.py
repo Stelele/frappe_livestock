@@ -18,7 +18,20 @@ def _stays_of(projects: list[str]) -> dict[str, list[dict]]:
 	batches = frappe.get_all(
 		"Project",
 		filters={"name": ["in", projects]},
-		fields=["name", "livestock_receipt", "livestock_ended_on"],
+		fields=["name", "livestock_receipt", "livestock_ended_on", "livestock_template"],
+	)
+	templates = list({b.livestock_template for b in batches if b.livestock_template})
+	stocking_items = (
+		{
+			template.name: template.stocking_item
+			for template in frappe.get_all(
+				"Livestock Template",
+				filters={"name": ["in", templates]},
+				fields=["name", "stocking_item"],
+			)
+		}
+		if templates
+		else {}
 	)
 	receipts = {b.livestock_receipt for b in batches if b.livestock_receipt}
 	placements = {}
@@ -28,12 +41,12 @@ def _stays_of(projects: list[str]) -> dict[str, list[dict]]:
 			select r.parent, r.project, r.warehouse, r.item_code, p.posting_date
 			from `tabPurchase Receipt Item` r join `tabPurchase Receipt` p on p.name = r.parent
 			where p.docstatus = 1 and r.parent in %(receipts)s and r.project in %(projects)s
-			order by r.idx
+			order by r.parent, r.idx
 			""",
 			{"receipts": tuple(receipts), "projects": tuple(projects)},
 			as_dict=True,
 		):
-			placements.setdefault((row.parent, row.project), row)
+			placements.setdefault((row.parent, row.project), []).append(row)
 	moves = {}
 	for row in frappe.db.sql(
 		"""
@@ -50,7 +63,12 @@ def _stays_of(projects: list[str]) -> dict[str, list[dict]]:
 
 	result = {}
 	for batch in batches:
-		placed = placements.get((batch.livestock_receipt, batch.name))
+		rows = placements.get((batch.livestock_receipt, batch.name), [])
+		stocking_item = stocking_items.get(batch.livestock_template)
+		# a mixed purchase tags its feed/medicine rows with the new batch too: the stay starts at
+		# the chick row, falling back to the first row for receipts without one
+		placed = next((row for row in rows if row.item_code == stocking_item), None)
+		placed = placed or (rows[0] if rows else None)
 		if not placed:
 			result[batch.name] = []
 			continue

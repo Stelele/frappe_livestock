@@ -8,7 +8,14 @@ from frappe_livestock.api import batch as batch_api
 from frappe_livestock.api import purchase
 from frappe_livestock.livestock import housing
 from frappe_livestock.livestock.metrics import batch_metrics
-from frappe_livestock.tests.factories import _ensure, _item, make_broiler_setup, receive_chicks
+from frappe_livestock.tests.factories import (
+	_ensure,
+	_item,
+	_warehouse,
+	make_broiler_setup,
+	other_company,
+	receive_chicks,
+)
 
 TODAY = "2026-12-04"
 FIRST = "T-BRL-2026-11-30"
@@ -151,6 +158,12 @@ class TestDashboardPurchase(ERPNextTestSuite):
 		self._refused(
 			[{"item_code": "T-Spanner", "qty": 1, "rate": 5}], "use a general purchase for T-Spanner"
 		)
+
+	def test_chick_item_of_another_company_refused(self):
+		# a hand-crafted call, not the dashboard lookup (which only offers this company's items)
+		other_shop = _warehouse("T-Other Shop", other_company())
+		frappe.db.set_value("Livestock Template", self.setup["template"], "selling_warehouse", other_shop)
+		self._refused([{"item_code": "T-Day-Old Chick", "qty": 100, "rate": 1}], "belongs to another company")
 
 	def test_two_chick_rows_refused(self):
 		chick = {"item_code": "T-Day-Old Chick", "qty": 100, "rate": 1}

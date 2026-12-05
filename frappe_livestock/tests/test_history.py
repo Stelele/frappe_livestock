@@ -4,6 +4,7 @@ from erpnext.tests.utils import ERPNextTestSuite
 from frappe.tests.classes.context_managers import freeze_time
 from frappe.utils import getdate
 
+from frappe_livestock.api import dashboard, purchase
 from frappe_livestock.livestock import history, housing
 from frappe_livestock.tests.factories import make_broiler_setup, run_to_selling
 
@@ -52,6 +53,23 @@ class TestHistory(ERPNextTestSuite):
 		self.assertIn(stays[1]["location"], self.setup["grow_slots"])
 		self.assertEqual(stays[2]["location"], self.setup["selling_warehouse"])
 		self.assertEqual([s["stage"] for s in stays], ["T-Day-Old Chick", "T-Broiler Grower", "T-Broiler"])
+
+	def test_mixed_purchase_keeps_the_chick_as_first_stage(self):
+		# the feed row is first, as the dashboard flow allows: the stay still starts at the chick
+		result = purchase.create_livestock_purchase(
+			self.setup["company"],
+			self.setup["supplier"],
+			[
+				{"item_code": "T-Feed", "qty": 10, "rate": 2},
+				{"item_code": "T-Day-Old Chick", "qty": 100, "rate": 1},
+			],
+			"mixed-feed-first",
+		)
+		stays = history.stays(result["batch"])
+		self.assertEqual(stays[0]["stage"], "T-Day-Old Chick")
+		on = str(getdate())
+		detail = dashboard.batch_detail(result["batch"], on, on)
+		self.assertEqual(detail["weeks"][0]["stage"], "T-Day-Old Chick")
 
 	def test_last_stay_ends_on_sell_out(self):
 		run_to_selling(500, "2026-12-01", "2026-12-29", "2027-01-19")

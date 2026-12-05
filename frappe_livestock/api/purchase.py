@@ -127,7 +127,13 @@ def _check_chicks(row: dict, company: str, freeing_slot: str | None) -> None:
 		frappe.throw(_("Row {0}: chicks start a new batch, so they can't name one").format(row["idx"]))
 	if flt(row["qty"]) != cint(row["qty"]):
 		frappe.throw(_("Chicks must be a whole number"))
-	role = frappe.get_cached_doc("Livestock Template", row["template"]).stages[0].house_role
+	template = frappe.get_cached_doc("Livestock Template", row["template"])
+	# a template of another company's farm (the lookup already filters by selling warehouse company)
+	if frappe.db.get_value("Warehouse", template.selling_warehouse, "company") != company:
+		frappe.throw(
+			_("Chick item {0} belongs to another company, not {1}").format(row["item_code"], company)
+		)
+	role = template.stages[0].house_role
 	# an amend frees its own batch's side before placing the new one
 	if not housing.free_slot(role, company) and freeing_slot not in housing.slots_for_role(role, company):
 		housing.pick_free_slot(role, company)  # throws the desk's "No free slot" message
