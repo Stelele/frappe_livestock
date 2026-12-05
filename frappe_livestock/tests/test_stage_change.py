@@ -54,6 +54,22 @@ class TestStageChange(ERPNextTestSuite):
 		(row,) = [r for r in entry.items if r.is_finished_item]
 		return row
 
+	def _prior_grow_flock(self, qty, placement, moved_on, grow_slot, weeks):
+		"""A flock moved into `grow_slot` and its grow weeks closed, leaving real logs there."""
+		receipt = receive_chicks(qty, placement)
+		project = frappe.db.get_value(
+			"Purchase Receipt Item", {"parent": receipt, "project": ["is", "set"]}, "project"
+		)
+		with freeze_time(f"{moved_on} 12:00:00"):
+			stage_change.confirm(project, moved_on, grow_slot)
+		for week in weeks:
+			card = frappe.db.get_value(
+				"Job Card", {"project": project, "livestock_week": week, "docstatus": 0}, "name"
+			)
+			if card:
+				close_card(card)
+		return project
+
 	def test_not_due_before_last_week(self):
 		self._batch_with_deaths()
 		self.assertEqual(stage_change.due_batches("2026-12-20"), [])
@@ -167,6 +183,31 @@ class TestStageChange(ERPNextTestSuite):
 		self.assertFalse(frappe.db.exists("Stock Entry", {"work_order": wo, "purpose": "Manufacture"}))
 		self.assertEqual(frappe.db.get_value("Job Card", self._card(CODE, 1), "docstatus"), 0)
 		self.assertEqual(frappe.db.get_value("Project", CODE, "livestock_stage_idx"), 0)
+
+	def test_backdated_move_to_a_named_side_with_later_history_is_refused(self):
+		receive_chicks(500, "2026-12-01")
+		grow_a, grow_b = self.setup["grow_slots"]
+		# the prior flock left the side, but its first grow week still runs to 2026-12-30
+		self._prior_grow_flock(300, "2026-11-26", "2026-12-24", grow_a, (5,))
+		frappe.db.set_value("Warehouse", grow_a, "livestock_occupied_by", None)
+		wo = self._wo("T-Broiler Grower")
+		booked = frappe.db.count("Stock Entry", {"work_order": wo, "purpose": "Manufacture"})
+
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			self._confirm("2026-12-29", grow_a)
+
+		message = str(ctx.exception)
+		self.assertIn(grow_a, message)
+		self.assertIn("2026-12-29", message)
+		# nothing booked: no entry, cards back open, the batch has not moved
+		self.assertEqual(frappe.db.count("Stock Entry", {"work_order": wo, "purpose": "Manufacture"}), booked)
+		self.assertEqual(frappe.db.get_value("Project", CODE, "livestock_stage_idx"), 0)
+		self.assertEqual(frappe.db.get_value("Job Card", self._card(CODE, 1), "docstatus"), 0)
+
+		# the same move into the clean side books
+		name = self._confirm("2026-12-29", grow_b)
+		self.assertEqual(frappe.db.get_value("Stock Entry", name, "docstatus"), 1)
+		self.assertEqual(frappe.db.get_value("Project", CODE, "livestock_slot"), grow_b)
 
 	def test_api_needs_manufacturing_or_stock_role(self):
 		receive_chicks(500, "2026-12-01")

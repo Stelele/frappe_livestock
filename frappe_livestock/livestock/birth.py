@@ -58,7 +58,7 @@ def prepare_receipt(doc, method=None):
 			if _placed_qty(row) <= 0:
 				frappe.throw(_("Row {0}: the stocking item quantity must be more than 0").format(row.idx))
 			tpl = frappe.get_cached_doc("Livestock Template", template)
-			housing.pick_free_slot(tpl.stages[0].house_role, doc.company)
+			housing.pick_free_slot(tpl.stages[0].house_role, doc.company, on_date=doc.posting_date)
 
 
 def place_batch(doc, method=None):
@@ -88,7 +88,7 @@ def _refuse_growing_return(doc) -> None:
 def _place(doc, row, template) -> None:
 	tpl = frappe.get_cached_doc("Livestock Template", template)
 	# pick the slot first: when none is free, nothing has been created yet
-	slot = housing.pick_free_slot(tpl.stages[0].house_role, doc.company, lock=True)
+	slot = housing.pick_free_slot(tpl.stages[0].house_role, doc.company, on_date=doc.posting_date, lock=True)
 	code = batch_code(tpl.batch_prefix, doc.posting_date)
 	frappe.get_doc(
 		{
