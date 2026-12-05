@@ -254,6 +254,8 @@ an empty side has rested.
 | See batches, tick tasks, log deaths | **Projects User**, plus Manufacturing User or Stock User |
 | Confirm a move | **Manufacturing User**, Stock Manager or System Manager |
 | Change templates, houses or settings | System Manager (or the roles that manage those doctypes) |
+| See the dashboard livestock pages | **Awesome Dashboard User** role |
+| Log deaths, confirm moves or make livestock purchases from the dashboard | **Awesome Dashboard User** role |
 
 Users only see batches whose Project they are allowed to read.
 

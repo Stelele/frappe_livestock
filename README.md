@@ -7,6 +7,9 @@ ledger, so stock, valuation, project costing and the Gross Profit report work as
 
 **New here? Read the [user guide](docs/user-guide.md)**: setup and daily use, with screenshots.
 
+Building the dashboard livestock pages? Read the [dashboard hand-over](docs/dashboard-handover.md):
+the API contract for the erpnext-dashboard pages.
+
 ### Installation
 
 Targets **Frappe v16 and ERPNext v16** (ERPNext is installed as a `required_apps` dependency).
