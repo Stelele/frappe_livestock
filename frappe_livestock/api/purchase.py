@@ -13,6 +13,8 @@ Retries: the caller's `key` is stored on the Purchase Invoice (`livestock_reques
 returns the first call's names, rebuilt from that invoice's chain (`request_keys`).
 """
 
+import math
+
 import frappe
 from frappe import _
 from frappe.utils import cint, flt, getdate, today
@@ -22,6 +24,13 @@ from frappe_livestock.livestock import birth, housing, purchases, request_keys
 from frappe_livestock.livestock.purchases import chain_result
 
 ROLES = {"Purchase Manager", "System Manager"}
+CHAIN_DOCTYPES = ("Purchase Order", "Purchase Receipt", "Purchase Invoice", "Payment Entry")
+# Purchase Order: Purchase Manager; Purchase Receipt: Stock User; Purchase Invoice and Payment Entry:
+# Accounts User; reading the batch a feed row names: Projects User; placing or cancelling chicks
+# (ERPNext's Production Plan checks read access on itself): Manufacturing User
+NEEDED_ROLES = (
+	"Purchase Manager, Stock User, Accounts User and Projects User (and Manufacturing User for chicks)"
+)
 CREATE = "create_livestock_purchase"
 AMEND = "amend_livestock_purchase"
 ACTIVE = purchases.ACTIVE
@@ -30,6 +39,23 @@ ACTIVE = purchases.ACTIVE
 def _require_roles() -> None:
 	if not ROLES.intersection(frappe.get_roles()):
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
+
+
+def _require_chain_rights(*ptypes: str, chicks: bool = False) -> None:
+	"""Refuse up front, not halfway through the chain, when the user can't post every document.
+
+	Called first without `chicks`, then again once the request shows it places or cancels a batch.
+	"""
+	missing = [dt for dt in CHAIN_DOCTYPES if not all(frappe.has_permission(dt, p) for p in ptypes)]
+	if chicks and not frappe.has_permission("Production Plan", "read"):
+		missing.append("Production Plan")
+	if missing:
+		frappe.throw(
+			_("A livestock purchase needs the right to {0} {1}: give the user the roles {2}").format(
+				"/".join(ptypes), ", ".join(missing), NEEDED_ROLES
+			),
+			frappe.PermissionError,
+		)
 
 
 def _require_company(company: str) -> None:
@@ -42,10 +68,15 @@ def _require_company(company: str) -> None:
 
 
 def _number(value, label: str, item_code: str) -> float:
-	try:
-		return float(value)
-	except TypeError, ValueError:
+	number = None
+	if not isinstance(value, bool):
+		try:
+			number = float(value)
+		except TypeError, ValueError:
+			pass
+	if number is None or not math.isfinite(number):
 		frappe.throw(_("{0} for {1} must be a number").format(label, item_code))
+	return number
 
 
 def _rows(items) -> list[dict]:
@@ -142,6 +173,7 @@ def _plan(
 	invoice_date=None,
 	amended_from: str | None = None,
 	freeing_slot: str | None = None,
+	cancelling_batch: str | None = None,
 ) -> dict:
 	"""The checked request: every refusal happens here, before any document exists."""
 	_require_company(company)
@@ -169,6 +201,12 @@ def _plan(
 			if not purchases.is_input_item(row["item_code"], template):
 				frappe.throw(_("{0} is not an input of {1}").format(row["item_code"], template))
 		else:
+			if cancelling_batch and row["batch"] == cancelling_batch:
+				frappe.throw(
+					_(
+						"Row {0}: {1} is the batch this purchase's chicks started, and amending the purchase cancels it"
+					).format(row["idx"], cancelling_batch)
+				)
 			_check_batch_row(row, company, on)
 
 	if invoice_number:
@@ -188,6 +226,10 @@ def _plan(
 		"invoice_number": invoice_number or None,
 		"rows": rows,
 	}
+
+
+def _has_chicks(plan: dict) -> bool:
+	return any(row["kind"] == "chicks" for row in plan["rows"])
 
 
 def _livestock_invoice(purchase_invoice: str):
@@ -420,11 +462,13 @@ def create_livestock_purchase(
 ) -> dict:
 	"""Buy chicks, feed and medicine: returns the chain's names and the batch the chicks started."""
 	_require_roles()
+	_require_chain_rights("create", "submit")
 	identity = {"company": company, "supplier": supplier, "amended_from": None}
 	repeat = request_keys.check_key(key, CREATE, identity=identity)
 	if repeat:
 		return repeat
 	plan = _plan(company, supplier, items, invoice_number, invoice_date)
+	_require_chain_rights("create", "submit", chicks=_has_chicks(plan))
 	return _atomic(lambda: _build_chain(plan, key.strip()))
 
 
@@ -432,8 +476,10 @@ def create_livestock_purchase(
 def cancel_livestock_purchase(purchase_invoice: str) -> dict:
 	"""Cancel the chain newest first; refused once the chicks' batch has started its life."""
 	_require_roles()
+	_require_chain_rights("cancel")
 	_livestock_invoice(purchase_invoice)
 	chain = chain_result(purchase_invoice)
+	_require_chain_rights("cancel", chicks=bool(chain["batch"]))
 	_check_cancellable(chain)
 	return {"cancelled": _atomic(lambda: _cancel_chain(chain))}
 
@@ -450,6 +496,7 @@ def amend_livestock_purchase(
 ) -> dict:
 	"""Cancel the chain and create its replacement in one transaction; a chick purchase gets a new batch."""
 	_require_roles()
+	_require_chain_rights("create", "submit", "cancel")
 	identity = {"company": company, "supplier": supplier, "amended_from": purchase_invoice}
 	repeat = request_keys.check_key(key, AMEND, identity=identity)
 	if repeat:
@@ -459,7 +506,10 @@ def amend_livestock_purchase(
 		frappe.throw(_("{0} belongs to {1}, not {2}").format(purchase_invoice, old.company, company))
 	chain = chain_result(purchase_invoice)
 	freeing = chain["batch"] and frappe.db.get_value("Project", chain["batch"], "livestock_slot")
-	plan = _plan(company, supplier, items, invoice_number, invoice_date, purchase_invoice, freeing)
+	plan = _plan(
+		company, supplier, items, invoice_number, invoice_date, purchase_invoice, freeing, chain["batch"]
+	)
+	_require_chain_rights("create", "submit", "cancel", chicks=_has_chicks(plan) or bool(chain["batch"]))
 	_check_cancellable(chain)
 
 	def amend():

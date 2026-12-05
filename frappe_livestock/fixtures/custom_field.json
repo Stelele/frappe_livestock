@@ -194,7 +194,8 @@
   "name": "Purchase Invoice-livestock_purchase",
   "module": "Frappe Livestock",
   "read_only": 1,
-  "no_copy": 1
+  "no_copy": 1,
+  "depends_on": "eval:doc.livestock_purchase"
  },
  {
   "doctype": "Custom Field",
@@ -208,6 +209,7 @@
   "read_only": 1,
   "no_copy": 1,
   "unique": 1,
-  "length": 100
+  "length": 100,
+  "hidden": 1
  }
 ]

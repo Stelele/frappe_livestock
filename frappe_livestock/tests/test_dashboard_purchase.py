@@ -1,3 +1,5 @@
+from unittest import mock
+
 import frappe
 from erpnext.tests.utils import ERPNextTestSuite
 from frappe.tests.classes.context_managers import freeze_time
@@ -346,16 +348,106 @@ class TestDashboardPurchase(ERPNextTestSuite):
 		self.assertEqual(batches[FIRST]["location"], frappe.db.get_value("Project", FIRST, "livestock_slot"))
 		self.assertIn(FIRST, batches[FIRST]["label"])
 
-	def test_purchase_roles_required(self):
-		user = "lv-purchase-clerk@example.com"
-		if not frappe.db.exists("User", user):
+	def _as_user(self, email, *roles):
+		if not frappe.db.exists("User", email):
 			frappe.get_doc(
-				{"doctype": "User", "email": user, "first_name": "Clerk", "send_welcome_email": 0}
+				{"doctype": "User", "email": email, "first_name": "Buyer", "send_welcome_email": 0}
 			).insert(ignore_permissions=True)
-		frappe.get_doc("User", user).add_roles("Purchase User", "Stock User")
-		frappe.set_user(user)
+		frappe.get_doc("User", email).add_roles(*roles)
+		frappe.set_user(email)
 		self.addCleanup(frappe.set_user, "Administrator")
+
+	def test_purchase_roles_required(self):
+		self._as_user("lv-purchase-clerk@example.com", "Purchase User", "Stock User")
 		items = [{"item_code": "T-Day-Old Chick", "qty": 100, "rate": 1}]
 		self.assertRaises(frappe.PermissionError, self._buy, items, "clerk")
 		self.assertRaises(frappe.PermissionError, purchase.cancel_livestock_purchase, "PI-X")
 		self.assertRaises(frappe.PermissionError, purchase.livestock_purchase_items, self.company)
+
+	def test_purchase_manager_alone_refused_up_front(self):
+		self._as_user("lv-purchase-manager@example.com", "Purchase Manager")
+		before = self._counts()
+		with self.assertRaises(frappe.PermissionError) as ctx:
+			self._buy([{"item_code": "T-Day-Old Chick", "qty": 100, "rate": 1}], "manager-alone")
+		self.assertIn(purchase.NEEDED_ROLES, str(ctx.exception))
+		self.assertEqual(self._counts(), before)
+
+	def test_minimum_roles_run_the_whole_chain(self):
+		receive_chicks(100, "2026-11-30")
+		buyer = "lv-purchase-buyer@example.com"
+		self._as_user(buyer, "Purchase Manager", "Stock User", "Accounts User", "Projects User")
+		before = self._counts()
+		# chicks also need Manufacturing User (ERPNext's Production Plan): refused before anything is made
+		with self.assertRaises(frappe.PermissionError) as ctx:
+			self._buy([{"item_code": "T-Day-Old Chick", "qty": 100, "rate": 1}], "buyer-no-mfg")
+		self.assertIn("Production Plan", str(ctx.exception))
+		self.assertEqual(self._counts(), before)
+		frappe.set_user("Administrator")
+		frappe.get_doc("User", buyer).add_roles("Manufacturing User")
+		frappe.set_user(buyer)
+		feed = self._buy([{"item_code": "T-Feed", "qty": 10, "rate": 2, "batch": FIRST}], "buyer-feed")
+		chicks = self._buy(
+			[
+				{"item_code": "T-Day-Old Chick", "qty": 100, "rate": 1},
+				{"item_code": "T-Feed", "qty": 5, "rate": 2},
+			],
+			"buyer-chicks",
+		)
+		self.assertEqual(chicks["batch"], f"T-BRL-{TODAY}")
+		for result in (feed, chicks):
+			for doctype, field in CHAIN.items():
+				self.assertEqual(frappe.db.get_value(doctype, result[field], "docstatus"), 1)
+		amended = purchase.amend_livestock_purchase(
+			feed["purchase_invoice"],
+			self.company,
+			self.supplier,
+			[{"item_code": "T-Feed", "qty": 12, "rate": 2, "batch": FIRST}],
+			"buyer-amend",
+		)
+		self.assertEqual(len(purchase.cancel_livestock_purchase(amended["purchase_invoice"])["cancelled"]), 4)
+
+	def test_failure_mid_chain_leaves_nothing(self):
+		before = self._counts()
+		batches = frappe.db.count("Batch")
+		with mock.patch.object(
+			purchase, "_payment_entry", side_effect=frappe.ValidationError("payment failed")
+		) as payment:
+			with self.assertRaises(frappe.ValidationError):
+				self._buy(
+					[
+						{"item_code": "T-Day-Old Chick", "qty": 100, "rate": 1},
+						{"item_code": "T-Feed", "qty": 5, "rate": 2},
+					],
+					"mid-chain",
+				)
+		# the Payment Entry step was reached, so PO, PR (with its batch) and PI had been made
+		payment.assert_called_once()
+		self.assertEqual(self._counts(), before)
+		self.assertEqual(frappe.db.count("Batch"), batches)
+		self.assertFalse(frappe.db.exists("Project", f"T-BRL-{TODAY}"))
+		for slot in self.setup["brooder_slots"]:
+			self.assertFalse(frappe.db.get_value("Warehouse", slot, "livestock_occupied_by"))
+		self.assertFalse(frappe.db.exists("Purchase Invoice", {"livestock_request_key": "mid-chain"}))
+
+	def test_amend_feed_onto_the_batch_it_cancels_refused(self):
+		old = self._buy([{"item_code": "T-Day-Old Chick", "qty": 100, "rate": 1}], "cancelled-batch")
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			purchase.amend_livestock_purchase(
+				old["purchase_invoice"],
+				self.company,
+				self.supplier,
+				[{"item_code": "T-Feed", "qty": 10, "rate": 2, "batch": old["batch"]}],
+				"cancelled-batch-amend",
+			)
+		self.assertIn("amending the purchase cancels it", str(ctx.exception))
+		for doctype, field in CHAIN.items():
+			self.assertEqual(frappe.db.get_value(doctype, old[field], "docstatus"), 1)
+		self.assertEqual(frappe.db.get_value("Project", old["batch"], "livestock_status"), "Growing")
+
+	def test_bad_numbers_refused(self):
+		receive_chicks(100, "2026-11-30")
+		for qty in (float("nan"), float("inf"), True, "abc", None):
+			self._refused(
+				[{"item_code": "T-Feed", "qty": qty, "rate": 2, "batch": FIRST}], "must be a number"
+			)
+		self._refused([{"item_code": "T-Feed", "qty": 1, "rate": False, "batch": FIRST}], "must be a number")
