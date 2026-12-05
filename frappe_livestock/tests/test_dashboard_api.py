@@ -10,13 +10,14 @@ from frappe.utils import date_diff, getdate
 
 from frappe_livestock.api import dashboard
 from frappe_livestock.livestock import history, housing, selling, stage_change
-from frappe_livestock.livestock.metrics import batch_metrics
+from frappe_livestock.livestock.metrics import batch_metrics, period_flows
 from frappe_livestock.tests.factories import (
 	_demo_png,
 	bare_batch,
 	make_broiler_setup,
 	other_company,
 	receive_chicks,
+	run_to_selling,
 )
 
 CODE = "T-BRL-2026-12-01"
@@ -586,3 +587,253 @@ class TestDashboardApi(ERPNextTestSuite):
 		self.assertEqual(len(occupied), 1)
 		self.assertEqual((occupied[0]["batch"], occupied[0]["resting_days"]), (None, None))
 		self.assertEqual(result["cards"]["sides_occupied"]["value"], 1)
+
+	# --- writes: log deaths and confirm moves (spec §13) ---
+
+	def _today_object(self, on):
+		period = dashboard._period(on, on)
+		return dashboard._batch_object(CODE, period, period_flows([CODE], on, on))
+
+	def _death_rows(self):
+		return frappe.get_all(
+			"Livestock Mortality Log",
+			filters={"parenttype": "Job Card", "parent": ["in", self._cards()]},
+			fields=["date", "qty", "reason", "request_key"],
+		)
+
+	def _cards(self):
+		return frappe.get_all("Job Card", filters={"project": CODE}, pluck="name")
+
+	def test_log_deaths_growing_and_selling(self):
+		receive_chicks(500, "2026-12-01", rate=1.0)
+		with freeze_time("2026-12-03 12:00:00"):
+			result = dashboard.log_deaths(CODE, 3, "k-grow", "2026-12-03", "heat")
+			expected = self._today_object("2026-12-03")
+		self.assertEqual(result, expected)
+		self.assertEqual((result["as_of"]["alive"], result["as_of"]["deaths"]), (497, 3))
+		self.assertEqual(
+			[(str(r.date), r.qty, r.reason, r.request_key) for r in self._death_rows()],
+			[("2026-12-03", 3, "heat", "k-grow")],
+		)
+		json.dumps(result)
+
+		for on in ("2026-12-29", "2027-01-19"):
+			with freeze_time(f"{on} 12:00:00"):
+				stage_change.confirm(CODE, on)
+		with freeze_time("2027-01-22 12:00:00"):
+			# posting_date defaults to today
+			result = dashboard.log_deaths(CODE, 2, "k-sell", reason="found dead")
+		issues = frappe.get_all(
+			"Stock Entry",
+			filters={"project": CODE, "purpose": "Material Issue", "docstatus": 1},
+			fields=["posting_date", "remarks", "livestock_request_key"],
+		)
+		self.assertEqual(
+			[(str(i.posting_date), i.remarks, i.livestock_request_key) for i in issues],
+			[("2027-01-22", "found dead", "k-sell")],
+		)
+		self.assertEqual((result["as_of"]["status"], result["as_of"]["deaths"]), ("Selling", 5))
+
+	def test_log_deaths_refusals(self):
+		receive_chicks(500, "2026-12-01", rate=1.0)
+		cases = (
+			(0, None, "Deaths must be more than 0"),
+			(2.5, None, "Deaths must be a whole number"),
+			("2.5", None, "Deaths must be a whole number"),
+			(501, None, "Only 500 birds are alive in batch"),
+			(1, "2026-12-11", "Deaths cannot be logged for a future date"),
+			# week 1 (12-01..12-07) has elapsed and closes before the death is placed
+			(1, "2026-12-04", "Week 1 is already closed"),
+			(1, "4/12/2026", "YYYY-MM-DD"),
+		)
+		with freeze_time("2026-12-10 12:00:00"):
+			for n, (qty, on, message) in enumerate(cases):
+				with self.subTest(qty=qty, on=on):
+					with self.assertRaisesRegex(frappe.ValidationError, message):
+						dashboard.log_deaths(CODE, qty, f"k-refused-{n}", on)
+			frappe.db.set_value("Project", CODE, "livestock_status", "Completed")
+			with self.assertRaisesRegex(frappe.ValidationError, f"Batch {CODE} is not active"):
+				dashboard.log_deaths(CODE, 1, "k-completed")
+		self.assertEqual(self._death_rows(), [])
+
+	def test_log_deaths_same_key_once(self):
+		receive_chicks(500, "2026-12-01", rate=1.0)
+		other = bare_batch("T-DASH-KEY", "2026-11-20")
+		with freeze_time("2026-12-03 12:00:00"):
+			first = dashboard.log_deaths(CODE, 3, "k-once", "2026-12-03")
+			again = dashboard.log_deaths(CODE, 3, "k-once", "2026-12-03")
+			self.assertEqual(again, first)
+			self.assertEqual(len(self._death_rows()), 1)
+			for call in (
+				lambda: dashboard.log_deaths(other, 3, "k-once"),
+				lambda: dashboard.log_deaths(CODE, 4, "k-once"),
+				lambda: dashboard.confirm_move(CODE, "2026-12-03", "k-once"),
+			):
+				self.assertRaisesRegex(frappe.ValidationError, "already used for a different request", call)
+			for key in ("", " ", "x" * 101):
+				self.assertRaisesRegex(
+					frappe.ValidationError, "request key of 1 to 100", dashboard.log_deaths, CODE, 1, key
+				)
+		self.assertEqual(len(self._death_rows()), 1)
+		self.assertEqual(self._today_object("2026-12-03")["as_of"]["deaths"], 3)
+
+	def test_log_deaths_selling_same_key_once(self):
+		run_to_selling(500, "2026-12-01", "2026-12-29", "2027-01-19")
+		with freeze_time("2027-01-22 12:00:00"):
+			first = dashboard.log_deaths(CODE, 2, "k-sell-once")
+			again = dashboard.log_deaths(CODE, 2, "k-sell-once")
+		self.assertEqual(again, first)
+		self.assertEqual(
+			frappe.db.count("Stock Entry", {"project": CODE, "purpose": "Material Issue", "docstatus": 1}), 1
+		)
+
+	def _buy_feed(self, qty, on):
+		with freeze_time(f"{on} 09:00:00"):
+			receipt = frappe.get_doc(
+				{
+					"doctype": "Purchase Receipt",
+					"company": self.company,
+					"supplier": self.setup["supplier"],
+					"posting_date": on,
+					"set_posting_time": 1,
+					"items": [{"item_code": "T-Feed", "qty": qty, "rate": 20, "project": CODE}],
+				}
+			)
+			receipt.insert(ignore_permissions=True)
+			receipt.submit()
+
+	def test_move_preview_matches_desk(self):
+		receive_chicks(500, "2026-12-01", rate=1.0)
+		self._buy_feed(10, "2026-12-20")
+		with freeze_time("2026-12-27 12:00:00"):
+			self.assertIsNone(dashboard.move_preview(CODE))
+		frappe.db.set_value("Warehouse", self.setup["grow_slots"][0], "livestock_occupied_by", "T-DASH-ELSE")
+		for on, overdue in (("2026-12-28", False), ("2026-12-31", True)):
+			with freeze_time(f"{on} 12:00:00"):
+				dashboard.log_deaths(CODE, 1, f"k-preview-{on}", on)
+				preview = dashboard.move_preview(CODE)
+				desk = stage_change.move_preview(CODE, on)
+			self.assertEqual(
+				preview,
+				{
+					"from_stage": desk["from_item"],
+					"to_stage": desk["to_item"],
+					"next_role": desk["next_role"],
+					"due_on": "2026-12-28",
+					"overdue": overdue,
+					"alive": desk["alive"],
+					"stage_deaths": desk["stage_deaths"],
+					"inputs": [
+						{
+							"item_code": row["item_code"],
+							"item_name": frappe.db.get_value("Item", row["item_code"], "item_name"),
+							"qty": row["qty"],
+							"uom": row["uom"],
+						}
+						for row in desk["inputs"]
+					],
+					"free_sides": desk["free_slots"],
+					"suggested_side": desk["suggested_slot"],
+				},
+			)
+			json.dumps(preview)
+		self.assertEqual(
+			(preview["from_stage"], preview["to_stage"]), ("T-Day-Old Chick", "T-Broiler Grower")
+		)
+		self.assertEqual((preview["alive"], preview["stage_deaths"]), (498, 2))
+		self.assertEqual([(r["item_code"], r["qty"]) for r in preview["inputs"]], [("T-Feed", 10)])
+		self.assertEqual(set(preview["free_sides"]), set(self.setup["grow_slots"][1:]))
+		self.assertIn(preview["suggested_side"], preview["free_sides"])
+
+	def _manufactures(self):
+		return frappe.get_all(
+			"Stock Entry",
+			filters={"project": CODE, "purpose": "Manufacture", "docstatus": 1},
+			fields=["name", "posting_date", "livestock_request_key"],
+		)
+
+	def test_confirm_move_books_and_is_idempotent(self):
+		receive_chicks(500, "2026-12-01", rate=1.0)
+		side = self.setup["grow_slots"][-1]
+		with freeze_time("2026-12-29 12:00:00"):
+			first = dashboard.confirm_move(CODE, "2026-12-28", "k-move", side)
+			again = dashboard.confirm_move(CODE, "2026-12-28", "k-move", side)
+			expected = self._today_object("2026-12-29")
+			self.assertRaisesRegex(
+				frappe.ValidationError,
+				"already used for a different request",
+				dashboard.log_deaths,
+				CODE,
+				1,
+				"k-move",
+			)
+		self.assertEqual(first, expected)
+		self.assertEqual(again, first)
+		self.assertEqual(
+			[(str(e.posting_date), e.livestock_request_key) for e in self._manufactures()],
+			[("2026-12-28", "k-move")],
+		)
+		self.assertEqual((first["as_of"]["location"], first["as_of"]["move_due"]), (side, False))
+		self.assertEqual(frappe.db.get_value("Warehouse", side, "livestock_occupied_by"), CODE)
+
+		# the move to selling takes no side
+		with freeze_time("2027-01-19 12:00:00"):
+			self.assertRaisesRegex(
+				frappe.ValidationError,
+				"takes no side",
+				dashboard.confirm_move,
+				CODE,
+				"2027-01-19",
+				"k-sell-side",
+				side,
+			)
+			result = dashboard.confirm_move(CODE, "2027-01-19", "k-sell")
+		self.assertEqual(result["as_of"]["status"], "Selling")
+		self.assertEqual(len(self._manufactures()), 2)
+
+	def test_confirm_move_refusals(self):
+		receive_chicks(500, "2026-12-01", rate=1.0)
+		with freeze_time("2026-12-20 12:00:00"):
+			with self.assertRaisesRegex(frappe.ValidationError, f"No move is due for batch {CODE}"):
+				dashboard.confirm_move(CODE, "2026-12-20", "k-early", self.setup["grow_slots"][0])
+		with freeze_time("2026-12-29 12:00:00"):
+			cases = (
+				("2026-12-30", self.setup["grow_slots"][0], "cannot be booked for a future date"),
+				("2026-12-29", None, "Choose a side"),
+				("2026-12-29", self.setup["brooder_slots"][1], "is not a free side"),
+				("29-12-2026", self.setup["grow_slots"][0], "YYYY-MM-DD"),
+			)
+			for n, (on, side, message) in enumerate(cases):
+				with self.subTest(on=on, side=side):
+					with self.assertRaisesRegex(frappe.ValidationError, message):
+						dashboard.confirm_move(CODE, on, f"k-refused-{n}", side)
+			taken = self.setup["grow_slots"][0]
+			frappe.db.set_value("Warehouse", taken, "livestock_occupied_by", "T-DASH-ELSE")
+			with self.assertRaisesRegex(frappe.ValidationError, "is not a free side"):
+				dashboard.confirm_move(CODE, "2026-12-29", "k-taken", taken)
+		self.assertEqual(self._manufactures(), [])
+		self.assertEqual(frappe.db.get_value("Project", CODE, "livestock_stage_idx"), 0)
+
+	def test_writes_refused_for_read_only_user(self):
+		receive_chicks(500, "2026-12-01", rate=1.0)
+		reporter = make_fenced_user("lv-dash-reporter@example.com", ["Accounts User"])
+		# the desk's roles, but only read access to this batch
+		reader = make_fenced_user(
+			"lv-dash-reader@example.com", ["Manufacturing User", "Stock User", "Stock Manager"]
+		)
+		for user in (reporter, reader):
+			frappe.share.add("Project", CODE, user, read=1, write=0)
+		with freeze_time("2026-12-29 12:00:00"):
+			for user in (reporter, reader):
+				with as_user(user):
+					dashboard.batch_detail(CODE, "2026-12-29", "2026-12-29")  # may read
+					for call in (
+						lambda: dashboard.log_deaths(CODE, 1, "k-denied"),
+						lambda: dashboard.move_preview(CODE),
+						lambda: dashboard.confirm_move(
+							CODE, "2026-12-29", "k-denied-move", self.setup["grow_slots"][0]
+						),
+					):
+						self.assertRaises(frappe.PermissionError, call)
+		self.assertEqual(self._death_rows(), [])
+		self.assertEqual(self._manufactures(), [])

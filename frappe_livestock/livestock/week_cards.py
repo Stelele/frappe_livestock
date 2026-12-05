@@ -253,8 +253,12 @@ def _week_card(project: str, week: int):
 	return frappe.get_doc("Job Card", name) if name else None
 
 
-def log_death(project: str, qty: int, posting_date: str, reason: str | None = None) -> str:
+def log_death(
+	project: str, qty: int, posting_date: str, reason: str | None = None, request_key: str | None = None
+) -> str:
 	"""Append a death row to the open card of the week holding `posting_date`; returns the card.
+
+	`request_key` is the dashboard's retry key, stored on the row (spec §13.2).
 
 	Elapsed weeks are closed first: ERPNext refuses to save week N+1's card while week N is open.
 	"""
@@ -282,7 +286,10 @@ def log_death(project: str, qty: int, posting_date: str, reason: str | None = No
 		frappe.throw(_("Batch {0} has no week card for {1}").format(project, posting_date))
 	if card.docstatus != 0:
 		frappe.throw(_("Week {0} is already closed").format(week), frappe.ValidationError)
-	card.append("livestock_mortality", {"date": posting_date, "qty": cint(qty), "reason": reason})
+	card.append(
+		"livestock_mortality",
+		{"date": posting_date, "qty": cint(qty), "reason": reason, "request_key": request_key},
+	)
 	card.flags.ignore_permissions = True
 	card.save()
 	return card.name

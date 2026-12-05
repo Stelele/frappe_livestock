@@ -10,6 +10,7 @@ so a repeat returns exactly the names that call returned.
 
 import frappe
 from frappe import _
+from frappe.utils import cint
 
 from frappe_livestock.livestock.purchases import chain_result
 
@@ -34,8 +35,49 @@ def _purchase_invoice(key: str) -> dict | None:
 	}
 
 
+def _mortality_row(key: str) -> dict | None:
+	"""A death logged on a week card (the card may since have closed)."""
+	row = frappe.db.get_value(
+		"Livestock Mortality Log",
+		{"request_key": key, "parenttype": "Job Card"},
+		["parent", "qty"],
+		as_dict=True,
+	)
+	if not row:
+		return None
+	batch = frappe.db.get_value("Job Card", row.parent, "project")
+	return {
+		"action": "log_deaths",
+		"batch": batch,
+		"result": {"batch": batch, "name": row.parent},
+		"identity": {"qty": cint(row.qty)},
+	}
+
+
+def _stock_entry(key: str) -> dict | None:
+	"""A selling batch's deaths (Material Issue) or a stage move (Manufacture)."""
+	entry = frappe.db.get_value(
+		"Stock Entry", {"livestock_request_key": key}, ["name", "project", "purpose"], as_dict=True
+	)
+	if not entry:
+		return None
+	if entry.purpose == "Manufacture":
+		return {
+			"action": "confirm_move",
+			"batch": entry.project,
+			"result": {"batch": entry.project, "name": entry.name},
+		}
+	qty = sum(frappe.get_all("Stock Entry Detail", filters={"parent": entry.name}, pluck="qty"))
+	return {
+		"action": "log_deaths",
+		"batch": entry.project,
+		"result": {"batch": entry.project, "name": entry.name},
+		"identity": {"qty": cint(qty)},
+	}
+
+
 # each source finds the write that stored `key`, or None
-SOURCES = [_purchase_invoice]
+SOURCES = [_purchase_invoice, _mortality_row, _stock_entry]
 
 
 def validate_key(key) -> str:

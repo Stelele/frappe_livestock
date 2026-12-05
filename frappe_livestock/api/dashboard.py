@@ -1,4 +1,5 @@
-"""Read methods for the erpnext-dashboard app's livestock pages (spec §6).
+"""Methods for the erpnext-dashboard app's livestock pages: reads (spec §6) and the death and move
+writes (spec §13).
 
 Every response carries a `period` block. Snapshot figures are as of `min(to_date, today)`; period
 figures count what happened inside `from_date..to_date` (spec §4). Dates are `YYYY-MM-DD` strings
@@ -13,10 +14,18 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, add_months, cint, date_diff, flt, getdate, today
 
-from frappe_livestock.api.batch import _readable_week, _template_weeks
-from frappe_livestock.livestock import history, stage_change, week_cards
+from frappe_livestock.api.batch import (
+	STAGE_CHANGE_ROLES,
+	UI_ROLES,
+	_readable_week,
+	_require,
+	_require_project,
+	_template_weeks,
+)
+from frappe_livestock.livestock import history, mortality, stage_change, week_cards
 from frappe_livestock.livestock.metrics import batch_metrics, cost_as_of, daily_flows, period_flows
 from frappe_livestock.livestock.reminders import reminder_days_setting
+from frappe_livestock.livestock.request_keys import check_key, validate_key
 
 ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 NO_FLOWS = {"deaths": 0, "sold": 0, "revenue": 0, "inputs_bought": 0}
@@ -61,11 +70,15 @@ def _due_moves(as_of: str, is_past: bool) -> dict | None:
 		due["project"]: {
 			"to": due["next_role"] or "Selling",
 			"due_on": _iso(due["expected_date"]),
-			# the stage reminder's rule (`reminders.notify_due`)
-			"overdue": getdate(as_of) >= getdate(add_days(due["expected_date"], reminder_days)),
+			"overdue": _overdue(due["expected_date"], as_of, reminder_days),
 		}
 		for due in stage_change.due_batches(as_of, suggest_slots=False)
 	}
+
+
+def _overdue(expected_date, on, reminder_days: int) -> bool:
+	"""The stage reminder's rule (`reminders.notify_due`)."""
+	return getdate(on) >= getdate(add_days(expected_date, reminder_days))
 
 
 def _move_due(project: str, as_of: str, is_past: bool, due_moves: dict | None = None):
@@ -526,3 +539,84 @@ def farm_overview(
 		"charts": _charts(farm, period, grouping),
 		"housing": _housing(company, occupied, period),
 	}
+
+
+def _today_object(batch: str) -> dict:
+	"""The batch's §6.2 object for a period of today..today, as the writes return it."""
+	on = today()
+	period = _period(on, on)
+	return _batch_object(batch, period, period_flows([batch], on, on))
+
+
+@frappe.whitelist(methods=["POST"])
+def log_deaths(batch: str, qty, key: str, posting_date: str | None = None, reason: str | None = None) -> dict:
+	"""Record deaths as the desk's Log mortality does (spec §13.1); returns the batch as of today.
+
+	A repeat with a used `key` returns the batch and records nothing (spec §13.2).
+	"""
+	_require(UI_ROLES)
+	_require_project(batch, "write")
+	key = validate_key(key)
+	if check_key(key, "log_deaths", batch, {"qty": flt(qty)}) is None:
+		if posting_date:
+			posting_date = str(_date_arg(posting_date, _("Posting date")))
+		mortality.log_deaths(batch, qty, posting_date, reason or None, key)
+	return _today_object(batch)
+
+
+def _move_preview(batch: str, on: str) -> dict | None:
+	preview = stage_change.move_preview(batch, on)
+	if not preview:
+		return None
+	return {
+		"from_stage": preview["from_item"],
+		"to_stage": preview["to_item"],
+		"next_role": preview["next_role"],
+		"due_on": _iso(preview["expected_date"]),
+		"overdue": _overdue(preview["expected_date"], on, reminder_days_setting()),
+		"alive": cint(preview["alive"]),
+		"stage_deaths": cint(preview["stage_deaths"]),
+		"inputs": [
+			{
+				"item_code": row["item_code"],
+				"item_name": frappe.get_cached_value("Item", row["item_code"], "item_name"),
+				"qty": flt(row["qty"]),
+				"uom": row["uom"],
+			}
+			for row in preview["inputs"]
+		],
+		"free_sides": preview["free_slots"],
+		"suggested_side": preview["suggested_slot"],
+	}
+
+
+@frappe.whitelist(methods=["GET"])
+def move_preview(batch: str) -> dict | None:
+	"""What confirming the batch's due move would book (spec §13.1), or None when no move is due."""
+	_require(STAGE_CHANGE_ROLES)
+	_require_project(batch, "write")
+	return _move_preview(batch, today())
+
+
+@frappe.whitelist(methods=["POST"])
+def confirm_move(batch: str, posting_date: str, key: str, side: str | None = None) -> dict:
+	"""Book the batch's due move as the desk's Confirm move does (spec §13.1); returns the batch as
+	of today. A repeat with a used `key` returns the batch and books nothing (spec §13.2)."""
+	_require(STAGE_CHANGE_ROLES)
+	_require_project(batch, "write")
+	key = validate_key(key)
+	if check_key(key, "confirm_move", batch) is None:
+		posting_date = str(_date_arg(posting_date, _("Posting date")))
+		preview = _move_preview(batch, today())
+		if not preview:
+			frappe.throw(_("No move is due for batch {0}").format(batch))
+		if preview["next_role"]:
+			if not side:
+				frappe.throw(_("Choose a side of {0} for batch {1}").format(preview["next_role"], batch))
+			if side not in preview["free_sides"]:
+				frappe.throw(_("{0} is not a free side of {1}").format(side, preview["next_role"]))
+		elif side:
+			frappe.throw(_("The move to selling takes no side"))
+		# the domain refuses a future posting date with the desk's message
+		stage_change.confirm(batch, posting_date, side, key)
+	return _today_object(batch)

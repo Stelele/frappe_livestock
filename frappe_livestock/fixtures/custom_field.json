@@ -211,5 +211,20 @@
   "unique": 1,
   "length": 100,
   "hidden": 1
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Stock Entry",
+  "fieldname": "livestock_request_key",
+  "fieldtype": "Data",
+  "label": "Livestock Request Key",
+  "insert_after": "remarks",
+  "name": "Stock Entry-livestock_request_key",
+  "module": "Frappe Livestock",
+  "read_only": 1,
+  "no_copy": 1,
+  "unique": 1,
+  "length": 100,
+  "hidden": 1
  }
 ]
