@@ -3,6 +3,7 @@ from erpnext.controllers.sales_and_purchase_return import make_return_doc
 from erpnext.manufacturing.doctype.work_order.work_order import make_stock_entry
 from erpnext.tests.utils import ERPNextTestSuite
 
+from frappe_livestock.livestock.week_cards import close_card
 from frappe_livestock.tests.factories import make_broiler_setup, receive_chicks
 
 CODE = "T-BRL-2026-12-01"
@@ -19,6 +20,24 @@ class TestBirth(ERPNextTestSuite):
 			)
 		# side B rested less, so the first batch goes to side A
 		frappe.db.set_value("Warehouse", self.b, "livestock_last_emptied_on", "2026-11-20")
+
+	def _prior_flock(self, qty, on, weeks=4):
+		"""A flock placed on `on` with its week cards closed: real time-log rows on its side."""
+		receipt = receive_chicks(qty, on)
+		project = frappe.db.get_value(
+			"Purchase Receipt Item", {"parent": receipt, "project": ["is", "set"]}, "project"
+		)
+		for week in range(1, weeks + 1):
+			card = frappe.db.get_value(
+				"Job Card", {"project": project, "livestock_week": week, "docstatus": 0}, "name"
+			)
+			if card:
+				close_card(card)
+		return project
+
+	def _vacate(self, *slots):
+		for slot in slots:
+			frappe.db.set_value("Warehouse", slot, "livestock_occupied_by", None)
 
 	def _work_orders(self, project):
 		return frappe.get_all(
@@ -150,6 +169,50 @@ class TestBirth(ERPNextTestSuite):
 		self.assertFalse(frappe.db.exists("Project", f"{CODE}-3"))
 		self.assertFalse(frappe.db.exists("Batch", f"{CODE}-3-DOC"))
 		self.assertEqual(frappe.db.count("Purchase Receipt"), receipts)
+
+	def test_backdated_receipt_into_a_side_with_later_history_is_refused(self):
+		# both sides held a flock whose week cards run past the backdated arrival (to 2026-12-05/06)
+		self._prior_flock(100, "2026-11-29", weeks=1)
+		self._prior_flock(100, "2026-11-30", weeks=1)
+		self._vacate(*self.setup["brooder_slots"])
+		receipts = frappe.db.count("Purchase Receipt")
+
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			receive_chicks(200, "2026-12-01")
+
+		message = str(ctx.exception)
+		self.assertIn("T-Brooder Side", message)
+		self.assertIn("2026-12-01", message)
+		# a refusal before placement creates nothing
+		self.assertFalse(frappe.db.exists("Project", CODE))
+		self.assertFalse(frappe.db.exists("Batch", f"{CODE}-DOC"))
+		self.assertEqual(frappe.db.count("Purchase Receipt"), receipts)
+
+	def test_backdated_receipt_falls_back_to_a_clean_side(self):
+		# side A's history runs to 2026-12-02, past the arrival; side B is clean
+		self._prior_flock(100, "2026-11-05")
+		self._vacate(self.a)
+
+		receipt = receive_chicks(200, "2026-12-01")
+		project = frappe.db.get_value(
+			"Purchase Receipt Item", {"parent": receipt, "project": ["is", "set"]}, "project"
+		)
+		self.assertEqual(project, CODE)
+		self.assertEqual(frappe.db.get_value("Project", project, "livestock_slot"), self.b)
+		self.assertEqual(frappe.db.get_value("Warehouse", self.b, "livestock_occupied_by"), project)
+
+	def test_receipt_adjoining_a_prior_flock_is_allowed(self):
+		# the prior flock's last week ends 2026-11-28: back-to-back, not overlapping
+		self._prior_flock(100, "2026-11-01")
+		self._vacate(self.a)
+		frappe.db.set_value("Warehouse", self.b, "livestock_occupied_by", "T-Other")
+
+		receipt = receive_chicks(200, "2026-11-29")
+		project = frappe.db.get_value(
+			"Purchase Receipt Item", {"parent": receipt, "project": ["is", "set"]}, "project"
+		)
+		self.assertEqual(project, "T-BRL-2026-11-29")
+		self.assertEqual(frappe.db.get_value("Project", project, "livestock_slot"), self.a)
 
 	def test_cancel_receipt_before_any_stage_entry_cascades(self):
 		pr = frappe.get_doc("Purchase Receipt", receive_chicks(500, "2026-12-01"))

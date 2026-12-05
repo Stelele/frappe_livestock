@@ -90,7 +90,11 @@ def _confirm(project: str, posting_date: str, slot: str | None) -> str:
 	next_stage = tpl.stages[idx + 1] if idx + 1 < len(tpl.stages) else None
 	old_slot = batch.livestock_slot
 	# choose where the birds go first: when nowhere is free, nothing has been touched yet
-	target = _target_slot(next_stage.house_role, batch.company, slot) if next_stage else tpl.selling_warehouse
+	target = (
+		_target_slot(next_stage.house_role, batch.company, slot, posting_date)
+		if next_stage
+		else tpl.selling_warehouse
+	)
 
 	wo = frappe.db.get_value(
 		"Work Order",
@@ -129,13 +133,20 @@ def _confirm(project: str, posting_date: str, slot: str | None) -> str:
 	return entry.name
 
 
-def _target_slot(role: str, company: str, slot: str | None) -> str:
+def _target_slot(role: str, company: str, slot: str | None, on_date: str | None = None) -> str:
 	if not slot:
-		return housing.pick_free_slot(role, company, lock=True)
+		return housing.pick_free_slot(role, company, on_date=on_date, lock=True)
 	if slot not in housing.slots_for_role(role, company):
 		frappe.throw(_("{0} is not a slot of house role {1}").format(slot, role))
 	if frappe.db.get_value("Warehouse", slot, "livestock_occupied_by", for_update=True):
 		frappe.throw(_("Slot {0} is occupied").format(slot))
+	if on_date and (conflict := housing.slot_history_conflict(slot, on_date)):
+		frappe.throw(
+			_("Side {0} still holds {1}'s timeline until {2}: birds cannot move there on {3}").format(
+				slot, conflict["project"], getdate(conflict["end"]), getdate(on_date)
+			),
+			frappe.ValidationError,
+		)
 	return slot
 
 
