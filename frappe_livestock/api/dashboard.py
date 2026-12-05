@@ -23,6 +23,7 @@ from frappe_livestock.api.batch import (
 	_template_weeks,
 )
 from frappe_livestock.livestock import history, mortality, stage_change, week_cards
+from frappe_livestock.livestock.dashboard_role import has_dashboard_role
 from frappe_livestock.livestock.metrics import batch_metrics, cost_as_of, daily_flows, period_flows
 from frappe_livestock.livestock.reminders import reminder_days_setting
 from frappe_livestock.livestock.request_keys import check_key, validate_key
@@ -548,13 +549,24 @@ def _today_object(batch: str) -> dict:
 	return _batch_object(batch, period, period_flows([batch], on, on))
 
 
+def _require_dashboard(roles: set[str]) -> None:
+	"""The dashboard pages' role gate: the dashboard role may call every dashboard method.
+
+	The desk methods in api.batch keep their own checks untouched; only the dashboard
+	methods below accept the dashboard role, and every method still enforces its own
+	Project/Company checks.
+	"""
+	if not has_dashboard_role():
+		_require(roles)
+
+
 @frappe.whitelist(methods=["POST"])
 def log_deaths(batch: str, qty, key: str, posting_date: str | None = None, reason: str | None = None) -> dict:
 	"""Record deaths as the desk's Log mortality does (spec §13.1); returns the batch as of today.
 
 	A repeat with a used `key` returns the batch and records nothing (spec §13.2).
 	"""
-	_require(UI_ROLES)
+	_require_dashboard(UI_ROLES)
 	_require_project(batch, "write")
 	key = validate_key(key)
 	# a malformed date is refused before the key is looked up, so it can't match a stored date
@@ -593,7 +605,7 @@ def _move_preview(batch: str, on: str) -> dict | None:
 @frappe.whitelist(methods=["GET"])
 def move_preview(batch: str) -> dict | None:
 	"""What confirming the batch's due move would book (spec §13.1), or None when no move is due."""
-	_require(STAGE_CHANGE_ROLES)
+	_require_dashboard(STAGE_CHANGE_ROLES)
 	_require_project(batch, "write")
 	return _move_preview(batch, today())
 
@@ -602,7 +614,7 @@ def move_preview(batch: str) -> dict | None:
 def confirm_move(batch: str, posting_date: str, key: str, side: str | None = None) -> dict:
 	"""Book the batch's due move as the desk's Confirm move does (spec §13.1); returns the batch as
 	of today. A repeat with a used `key` returns the batch and books nothing (spec §13.2)."""
-	_require(STAGE_CHANGE_ROLES)
+	_require_dashboard(STAGE_CHANGE_ROLES)
 	_require_project(batch, "write")
 	key = validate_key(key)
 	if check_key(key, "confirm_move", batch) is None:

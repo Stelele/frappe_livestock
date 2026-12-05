@@ -21,6 +21,7 @@ from frappe.utils import cint, flt, getdate, today
 
 from frappe_livestock.api.dashboard import _date_arg
 from frappe_livestock.livestock import birth, housing, purchases, request_keys
+from frappe_livestock.livestock.dashboard_role import has_dashboard_role
 from frappe_livestock.livestock.purchases import chain_result
 
 ROLES = {"Purchase Manager", "System Manager"}
@@ -37,6 +38,9 @@ ACTIVE = purchases.ACTIVE
 
 
 def _require_roles() -> None:
+	"""The dashboard role may call every dashboard purchase method (the desk keeps its own checks)."""
+	if has_dashboard_role():
+		return
 	if not ROLES.intersection(frappe.get_roles()):
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
 
