@@ -161,9 +161,9 @@ GET frappe_livestock.api.dashboard.farm_overview
   `sides_occupied` divides by `total`.
 - `moves_due` counts batches whose stage move is due or overdue, using the stage reminder's
   `stage_reminder_days`.
-- `housing[].sides[].resting_days` is the days an empty side has rested, or `null` (past period or
-  occupied side). A side whose batch the caller may not read shows `"batch": null` while
-  `occupied` stays true.
+- `housing[].sides[].resting_days` is the days an empty side has rested, or `null` (past period,
+  occupied side, or never emptied). A side whose batch the caller may not read shows `"batch": null`
+  while `occupied` stays true.
 - Charts are zero-filled over the whole range. Weeks start on Sunday and are keyed by the bucket's
   first date. `alive` is the end-of-bucket snapshot, never past `as_of`.
 
@@ -199,6 +199,8 @@ Every batch on the farm at any time in the range, oldest placement first.
 ```
 
 - `as_of` holds whole-life figures up to the snapshot date.
+- `ended_on` is `null` when the batch ended after `period.as_of`: it is snapshot-relative. Use today's
+  call to learn the real end date.
 - `in_period` holds what happened inside `from_date..to_date`.
 - `move_due` is `{"to": "Grow House", "due_on": "2026-12-04", "overdue": false}` when a move is due,
   `false` when none is due, and `null` for a past period.
@@ -243,6 +245,7 @@ cover the batch's whole life. Hand it the `batch` code from 3.2.
 }
 ```
 
+- `batch.ended_on` follows §3.2's snapshot rule: `null` when the batch ended after `as_of`.
 - `weeks[].status` is `Upcoming`, `Open` or `Closed` as of `as_of`. `tasks_done` is `null` for a
   past period; that is why this example has `null` while `tasks_total` is a number.
 - `weeks[].photos` is a count; link to the Job Card in ERPNext to see them.
@@ -511,6 +514,8 @@ The three period reads (`farm_overview`, `batches_in_period`, `batch_detail`) ha
 ```
 
 - `as_of = min(to_date, today)`. Snapshots are as of that date.
+- `ended_on` is `null` when the batch ended after `period.as_of`: it is snapshot-relative. Use today's
+  call to learn the real end date.
 - `is_past = as_of < today`. A period is past only when its end is before today.
 - **Period figures** count what happened inside `from_date..to_date`: the charts, `in_period`,
   `placed`, `deaths`, `mortality_pct`, `sold`, `revenue`, `inputs_bought`, `profit_completed`.
@@ -527,7 +532,7 @@ The three period reads (`farm_overview`, `batches_in_period`, `batch_detail`) ha
 | `cards.moves_due` | the period is past |
 | `batch.as_of.move_due` | the period is past |
 | `weeks[].tasks_done` | the period is past |
-| `housing[].sides[].resting_days` | the period is past, or the side is occupied |
+| `housing[].sides[].resting_days` | the period is past, the side is occupied, or it has never been emptied |
 | `move_preview` | no move is due |
 | `move_preview.next_role` / `suggested_side` | the move is to selling / no side is free |
 | a purchase's `batch` | an input-only purchase started no batch |
@@ -574,7 +579,7 @@ Writes go beyond read access:
 | --- | --- |
 | `log_deaths` | Manufacturing User, Manufacturing Manager, Stock User or System Manager; write on the Project |
 | `move_preview`, `confirm_move` | Manufacturing User, Stock Manager or System Manager; write on the Project |
-| purchase methods | Purchase Manager or System Manager, plus ERPNext's rights on each document in the chain (Purchase Order, Receipt, Invoice, Payment Entry, and Production Plan for chicks) |
+| purchase methods | **Purchase Manager, Stock User, Accounts User and Projects User — plus Manufacturing User for chick purchases and for cancel/amend.** System Manager alone is not enough: the endpoint refuses up front and names the missing roles. |
 
 **The Awesome Dashboard User role covers everything on its own**: it is enough for every read and
 every write above. The dashboard's read-only reporting user cannot call any write. Writes go through
@@ -594,6 +599,10 @@ bench --site <site> execute frappe_livestock.tests.factories.demo_batch
 It commits and seeds a Selling batch `T-BRL-2026-10-01` and a Growing batch `T-BRL-2026-11-05` with
 its move due. The demo company and supplier are `_Test Company` and `T-Supplier` on a test site.
 `clear_demo_batch` exists to remove it again.
+
+**Known issue:** `clear_demo_batch` is currently broken — it crashes with `LinkExistsError` while
+removing linked documents, so a reader following this section today hits the crash. The fallback is
+to rebuild the demo data surgically or re-run the seeding on a fresh site.
 
 On a dev site you can also call any method without HTTP:
 
