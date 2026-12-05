@@ -5,6 +5,7 @@ batch's current location, so ERPNext's own Stock Ledger carries the cost to the 
 """
 
 import frappe
+from frappe import _
 from frappe.utils import cint, date_diff, getdate, today
 
 ACTIVE = ("Growing", "Selling")
@@ -31,7 +32,14 @@ def active_batches(company: str) -> list[dict]:
 	for row in rows:
 		week = date_diff(today(), getdate(row.livestock_placement_date)) // 7 + 1
 		location = current_location(row.name)
-		batches.append({"project": row.name, "label": f"{row.name} · wk{week} · {location}"})
+		batches.append(
+			{
+				"project": row.name,
+				"label": f"{row.name} · wk{week} · {location}",
+				"week": week,
+				"location": location,
+			}
+		)
 	return batches
 
 
@@ -77,6 +85,9 @@ def route_input_rows(doc, method=None):
 			if status not in ACTIVE:
 				continue
 		else:
+			# the dashboard's livestock purchase names every row's batch itself: never guess one
+			if doc.flags.livestock_purchase:
+				continue
 			if _stocks(doc) and row.warehouse and not is_livestock_location(row.warehouse):
 				continue
 			if active is None:
@@ -105,3 +116,43 @@ def is_input_item_any(item_code: str | None) -> bool:
 			"Livestock Input Group", {"parenttype": "Livestock Template", "item_group": item_group}
 		)
 	)
+
+
+def chain_result(purchase_invoice: str) -> dict:
+	"""The names a dashboard livestock purchase returns, rebuilt from its Purchase Invoice."""
+	pi_row = frappe.db.get_value(
+		"Purchase Invoice Item",
+		{"parent": purchase_invoice, "parenttype": "Purchase Invoice"},
+		["purchase_order", "purchase_receipt"],
+		as_dict=True,
+	)
+	receipt = pi_row and pi_row.purchase_receipt
+	return {
+		"purchase_order": pi_row and pi_row.purchase_order,
+		"purchase_receipt": receipt,
+		"purchase_invoice": purchase_invoice,
+		"payment_entry": frappe.db.get_value(
+			"Payment Entry Reference",
+			{"reference_doctype": "Purchase Invoice", "reference_name": purchase_invoice},
+			"parent",
+		),
+		# the batch this purchase's chicks started (an input-only purchase starts none)
+		"batch": receipt and frappe.db.get_value("Project", {"livestock_receipt": receipt}, "name"),
+	}
+
+
+def refuse_unlinked_amend(doc, method=None):
+	"""validate on Purchase Invoice: only the livestock endpoint may amend a livestock purchase.
+
+	Any other amend (e.g. awesome_dashboard's) would rebuild the chain without its batch links.
+	"""
+	if (
+		doc.amended_from
+		and not doc.flags.livestock_purchase
+		and frappe.db.get_value("Purchase Invoice", doc.amended_from, "livestock_purchase")
+	):
+		frappe.throw(
+			_("{0} is a livestock purchase: amend it with the dashboard's livestock purchase").format(
+				doc.amended_from
+			)
+		)

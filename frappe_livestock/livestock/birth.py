@@ -9,7 +9,7 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, cint, getdate
 
-from frappe_livestock.livestock import housing
+from frappe_livestock.livestock import housing, purchases
 from frappe_livestock.livestock.naming import batch_code, ensure_batch, stage_batch_id
 
 
@@ -74,6 +74,17 @@ def place_batch(doc, method=None):
 		if not row.project:
 			_place(doc, row, template)
 			doc.flags.livestock_placed = row.project
+			if doc.flags.livestock_purchase:
+				_place_inputs(doc, row, template)
+
+
+def _place_inputs(doc, stocking_row, template) -> None:
+	"""A dashboard livestock purchase charges its feed and medicine to the batch its chicks start."""
+	for row in doc.items:
+		if row is not stocking_row and purchases.is_input_item(row.item_code, template):
+			row.project = stocking_row.project
+			row.warehouse = stocking_row.warehouse
+	doc.reset_default_field_value("set_warehouse", "items", "warehouse")
 
 
 def _refuse_growing_return(doc) -> None:

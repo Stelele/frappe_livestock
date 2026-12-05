@@ -183,5 +183,31 @@
   "module": "Frappe Livestock",
   "options": "Livestock Mortality Log",
   "depends_on": "eval:doc.livestock_week"
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Purchase Invoice",
+  "fieldname": "livestock_purchase",
+  "fieldtype": "Check",
+  "label": "Livestock Purchase",
+  "insert_after": "bill_date",
+  "name": "Purchase Invoice-livestock_purchase",
+  "module": "Frappe Livestock",
+  "read_only": 1,
+  "no_copy": 1
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Purchase Invoice",
+  "fieldname": "livestock_request_key",
+  "fieldtype": "Data",
+  "label": "Livestock Request Key",
+  "insert_after": "livestock_purchase",
+  "name": "Purchase Invoice-livestock_request_key",
+  "module": "Frappe Livestock",
+  "read_only": 1,
+  "no_copy": 1,
+  "unique": 1,
+  "length": 100
  }
 ]

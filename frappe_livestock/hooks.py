@@ -54,7 +54,10 @@ doc_events = {
 	},
 	# before_validate: the row's warehouse is still the user's, before ERPNext fills item defaults
 	"Purchase Order": {"before_validate": "frappe_livestock.livestock.purchases.route_input_rows"},
-	"Purchase Invoice": {"before_validate": "frappe_livestock.livestock.purchases.route_input_rows"},
+	"Purchase Invoice": {
+		"before_validate": "frappe_livestock.livestock.purchases.route_input_rows",
+		"validate": "frappe_livestock.livestock.purchases.refuse_unlinked_amend",
+	},
 	"Purchase Receipt": {
 		"before_validate": "frappe_livestock.livestock.purchases.route_input_rows",
 		"validate": "frappe_livestock.livestock.birth.prepare_receipt",
