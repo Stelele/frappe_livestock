@@ -165,6 +165,26 @@ class TestDashboardPurchase(ERPNextTestSuite):
 		frappe.db.set_value("Livestock Template", self.setup["template"], "selling_warehouse", other_shop)
 		self._refused([{"item_code": "T-Day-Old Chick", "qty": 100, "rate": 1}], "belongs to another company")
 
+	def test_foreign_currency_supplier_refused(self):
+		company_currency = frappe.db.get_value("Company", self.company, "default_currency")
+		foreign = next(
+			code
+			for code in ("USD", "EUR", "GBP")
+			if code != company_currency and frappe.db.exists("Currency", code)
+		)
+		supplier = _ensure(
+			"Supplier",
+			"T-Foreign Supplier",
+			supplier_name="T-Foreign Supplier",
+			supplier_group="T-Supplier Group",
+		)
+		frappe.db.set_value("Supplier", supplier, "default_currency", foreign)
+		self._refused(
+			[{"item_code": "T-Day-Old Chick", "qty": 100, "rate": 1}],
+			f"is paid in {foreign}",
+			supplier=supplier,
+		)
+
 	def test_two_chick_rows_refused(self):
 		chick = {"item_code": "T-Day-Old Chick", "qty": 100, "rate": 1}
 		self._refused([chick, chick], "one chick row")

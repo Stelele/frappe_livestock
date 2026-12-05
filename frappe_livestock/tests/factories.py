@@ -211,6 +211,12 @@ def bare_batch(
 	"""A batch Project with only its livestock fields (no receipt, stays or stock); returns its name."""
 	existing = frappe.db.get_value("Project", {"project_name": name})
 	if existing:
+		frappe.db.set_value(
+			"Project",
+			existing,
+			{"livestock_status": status, "livestock_ended_on": ended_on},
+			update_modified=False,
+		)
 		return existing
 	doc = frappe.get_doc(
 		{

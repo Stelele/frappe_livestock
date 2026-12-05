@@ -68,6 +68,18 @@ def _require_company(company: str) -> None:
 	frappe.has_permission("Company", "read", company, throw=True)
 
 
+def _require_supplier_currency(company: str, supplier: str) -> None:
+	"""The chain keeps the company's currency: a foreign-currency supplier would mispost the cash."""
+	company_currency = frappe.get_cached_value("Company", company, "default_currency")
+	currency = frappe.get_cached_value("Supplier", supplier, "default_currency")
+	if currency and currency != company_currency:
+		frappe.throw(
+			_("Supplier {0} is paid in {1}; livestock purchases from the dashboard need {2}").format(
+				supplier, currency, company_currency
+			)
+		)
+
+
 # ---------------------------------------------------------------- checks (nothing is written)
 
 
@@ -189,6 +201,7 @@ def _plan(
 	_require_company(company)
 	if not supplier or not frappe.db.exists("Supplier", supplier):
 		frappe.throw(_("Supplier {0} does not exist").format(supplier or ""))
+	_require_supplier_currency(company, supplier)
 	on = str(_date_arg(invoice_date, _("Invoice date"))) if invoice_date else today()
 	if getdate(on) > getdate(today()):
 		frappe.throw(_("The invoice date {0} is in the future").format(on))
@@ -439,6 +452,13 @@ def _build_chain(plan: dict, key: str, amended_from: str | None = None) -> dict:
 	po = _purchase_order(plan)
 	pr = _purchase_receipt(po, plan["on"])
 	pi = _purchase_invoice(pr, plan, key, amended_from)
+	if pi.currency != pi.company_currency:
+		# backstop: the submitted PI tells us what it really posts in; the savepoint rolls it back
+		frappe.throw(
+			_("Supplier {0} is paid in {1}; livestock purchases from the dashboard need {2}").format(
+				pi.supplier, pi.currency, pi.company_currency
+			)
+		)
 	_payment_entry(pi, plan["on"])
 	return chain_result(pi.name)
 
@@ -491,7 +511,13 @@ def cancel_livestock_purchase(purchase_invoice: str) -> dict:
 	chain = chain_result(purchase_invoice)
 	_require_chain_rights("cancel", chicks=bool(chain["batch"]))
 	_check_cancellable(chain)
-	return {"cancelled": _atomic(lambda: _cancel_chain(chain))}
+
+	def cancel():
+		# repeat inside the savepoint: a death logged since the pre-check is seen here too
+		_check_cancellable(chain)
+		return _cancel_chain(chain)
+
+	return {"cancelled": _atomic(cancel)}
 
 
 @frappe.whitelist(methods=["POST"])
