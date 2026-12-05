@@ -3,7 +3,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt, fmt_money, formatdate, getdate, today
 
-from frappe_livestock.livestock import housing, purchases, selling, stage_change, week_cards
+from frappe_livestock.livestock import housing, mortality, purchases, stage_change, week_cards
 from frappe_livestock.livestock.metrics import batch_metrics
 
 ROLES = {"Purchase User", "Purchase Manager", "Stock User", "Manufacturing User", "System Manager"}
@@ -97,24 +97,7 @@ def log_mortality(project: str, qty: int, reason: str | None = None, posting_dat
 	"""Record deaths: on the week card while Growing, as a Material Issue while Selling."""
 	_require(UI_ROLES)
 	_require_project(project, "write")
-	if flt(qty) != cint(qty):
-		frappe.throw(_("Deaths must be a whole number"))
-	qty = cint(qty)
-	posting_date = str(getdate(posting_date or today()))
-	if qty <= 0:
-		frappe.throw(_("Deaths must be more than 0"))
-	if getdate(posting_date) > getdate(today()):
-		frappe.throw(_("Deaths cannot be logged for a future date"))
-	status = frappe.db.get_value("Project", project, "livestock_status")
-	if status == "Growing":
-		alive = batch_metrics(project)["alive"]
-		if qty > alive:
-			frappe.throw(_("Only {0} birds are alive in batch {1}").format(_count(alive), project))
-		week_cards.log_death(project, qty, posting_date, reason)
-	elif status == "Selling":
-		selling.log_selling_mortality(project, qty, posting_date, reason)
-	else:
-		frappe.throw(_("Batch {0} is not active").format(project))
+	mortality.log_deaths(project, qty, posting_date, reason)
 	return batch_metrics(project)
 
 
@@ -236,7 +219,7 @@ def housing_overview() -> dict:
 def birds_alive_card(filters=None) -> dict:
 	"""Number Card: birds alive across all active batches."""
 	_require(UI_ROLES)
-	alive = sum(batch_metrics(b["project"])["alive"] for b in _readable_batches())
+	alive = sum(batch_metrics(b["project"], today())["alive"] for b in _readable_batches())
 	return {"value": alive, "fieldtype": "Int"}
 
 

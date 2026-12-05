@@ -7,7 +7,8 @@
  "field_order": [
   "date",
   "qty",
-  "reason"
+  "reason",
+  "request_key"
  ],
  "fields": [
   {
@@ -33,11 +34,21 @@
    "fieldtype": "Small Text",
    "in_list_view": 1,
    "label": "Reason"
+  },
+  {
+   "fieldname": "request_key",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Request Key",
+   "length": 100,
+   "no_copy": 1,
+   "read_only": 1,
+   "search_index": 1
   }
  ],
  "istable": 1,
  "links": [],
- "modified": "2026-12-02 05:00:00.000000",
+ "modified": "2026-12-05 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Frappe Livestock",
  "name": "Livestock Mortality Log",

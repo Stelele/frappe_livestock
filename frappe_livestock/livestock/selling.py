@@ -149,7 +149,14 @@ def _birds_left(batch_no: str, warehouse: str) -> float:
 	return flt(get_batch_qty(batch_no=batch_no, warehouse=warehouse))
 
 
-def _issue(project: str, posting_date: str, warehouse: str, rows: list[dict], remarks: str | None) -> str:
+def _issue(
+	project: str,
+	posting_date: str,
+	warehouse: str,
+	rows: list[dict],
+	remarks: str | None,
+	request_key: str | None = None,
+) -> str:
 	entry = frappe.get_doc(
 		{
 			"doctype": "Stock Entry",
@@ -160,6 +167,7 @@ def _issue(project: str, posting_date: str, warehouse: str, rows: list[dict], re
 			"set_posting_time": 1,
 			"posting_date": posting_date,
 			"remarks": remarks,
+			"livestock_request_key": request_key,
 			"items": [
 				{
 					"item_code": row["item_code"],
@@ -178,8 +186,12 @@ def _issue(project: str, posting_date: str, warehouse: str, rows: list[dict], re
 	return entry.name
 
 
-def log_selling_mortality(project: str, qty: int, posting_date: str, reason: str | None = None) -> str:
-	"""Book `qty` deaths of a Selling batch as a Material Issue; returns the Stock Entry name."""
+def log_selling_mortality(
+	project: str, qty: int, posting_date: str, reason: str | None = None, request_key: str | None = None
+) -> str:
+	"""Book `qty` deaths of a Selling batch as a Material Issue; returns the Stock Entry name.
+
+	`request_key` is the dashboard's retry key, stored on the entry (spec §13.2)."""
 	tpl, final_item, batch_no = _selling_context(project)
 	if flt(qty) != cint(qty):
 		frappe.throw(_("Deaths must be a whole number"))
@@ -197,6 +209,7 @@ def log_selling_mortality(project: str, qty: int, posting_date: str, reason: str
 		tpl.selling_warehouse,
 		[{"item_code": final_item, "qty": qty, "batch_no": batch_no}],
 		reason,
+		request_key,
 	)
 	if _birds_left(batch_no, tpl.selling_warehouse) <= 0:
 		_try_sell_out(project, posting_date)
@@ -255,7 +268,11 @@ def sell_out(project: str, on_date: str) -> None:
 			inputs.append({**row, "qty": qty})
 	if inputs:
 		_issue(project, on_date, warehouse, inputs, _("Selling-phase inputs of {0}").format(project))
-	frappe.db.set_value("Project", project, {"livestock_status": "Completed", "status": "Completed"})
+	frappe.db.set_value(
+		"Project",
+		project,
+		{"livestock_status": "Completed", "status": "Completed", "livestock_ended_on": on_date},
+	)
 	for slot in frappe.get_all("Warehouse", filters={"livestock_occupied_by": project}, pluck="name"):
 		housing.release(slot, on_date=on_date)
 

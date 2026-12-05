@@ -1,14 +1,18 @@
 import erpnext
 import frappe
 
+from frappe_livestock.livestock.dashboard_role import ensure_dashboard_role_permissions
+
 
 def after_install():
 	set_defaults()
+	ensure_dashboard_role_permissions()
 
 
 def after_migrate():
 	set_defaults()
 	ensure_workstations()
+	ensure_dashboard_role_permissions()
 
 
 def ensure_workstations():

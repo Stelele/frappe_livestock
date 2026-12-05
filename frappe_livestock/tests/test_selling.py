@@ -5,10 +5,11 @@ from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sal
 from erpnext.stock.doctype.batch.batch import get_batch_qty
 from erpnext.tests.utils import ERPNextTestSuite
 from frappe.tests.classes.context_managers import freeze_time
-from frappe.utils import flt
+from frappe.utils import flt, getdate
 
 from frappe_livestock.livestock import housing, selling
 from frappe_livestock.livestock.scheduler import daily
+from frappe_livestock.patches import backfill_livestock_ended_on
 from frappe_livestock.tests.factories import _item, make_broiler_setup, run_to_selling
 
 CODE = "T-BRL-2026-12-01"
@@ -324,6 +325,18 @@ class TestSelling(ERPNextTestSuite):
 				selling.stamp_project(si)
 		picked = [(row.batch_no, row.qty) for row in si.items if row.batch_no]
 		self.assertEqual(picked, [(f"{CODE}-S2", 95), (f"{SECOND}-S2", 5)])
+
+	def test_sell_out_records_ended_on(self):
+		self.assertFalse(frappe.db.get_value("Project", CODE, "livestock_ended_on"))
+		self._sell([(f"{CODE}-S2", 495)])
+		self.assertEqual(frappe.db.get_value("Project", CODE, "livestock_status"), "Completed")
+		self.assertEqual(frappe.db.get_value("Project", CODE, "livestock_ended_on"), getdate(SALE_DAY))
+
+	def test_backfill_ended_on_uses_last_sale_or_death(self):
+		self._sell([(f"{CODE}-S2", 495)])
+		frappe.db.set_value("Project", CODE, "livestock_ended_on", None)
+		backfill_livestock_ended_on.execute()
+		self.assertEqual(frappe.db.get_value("Project", CODE, "livestock_ended_on"), getdate(SALE_DAY))
 
 	def test_template_without_stages_is_rejected(self):
 		run_to_selling(300, "2026-12-02", "2026-12-30", "2027-01-20")

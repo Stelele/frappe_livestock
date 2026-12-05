@@ -43,7 +43,10 @@ doc_events = {
 		"validate": "frappe_livestock.livestock.week_cards.validate_mortality",
 		"on_submit": "frappe_livestock.livestock.week_cards.hand_on_survivors",
 	},
-	"Stock Entry": {"before_cancel": "frappe_livestock.livestock.stage_change.refuse_stage_cancel"},
+	"Stock Entry": {
+		"before_insert": "frappe_livestock.livestock.request_keys.clear_amended_key",
+		"before_cancel": "frappe_livestock.livestock.stage_change.refuse_stage_cancel",
+	},
 	"POS Invoice": {
 		"validate": "frappe_livestock.livestock.selling.stamp_project",
 		"on_submit": "frappe_livestock.livestock.selling.check_sell_out",
@@ -54,7 +57,10 @@ doc_events = {
 	},
 	# before_validate: the row's warehouse is still the user's, before ERPNext fills item defaults
 	"Purchase Order": {"before_validate": "frappe_livestock.livestock.purchases.route_input_rows"},
-	"Purchase Invoice": {"before_validate": "frappe_livestock.livestock.purchases.route_input_rows"},
+	"Purchase Invoice": {
+		"before_validate": "frappe_livestock.livestock.purchases.route_input_rows",
+		"validate": "frappe_livestock.livestock.purchases.refuse_unlinked_amend",
+	},
 	"Purchase Receipt": {
 		"before_validate": "frappe_livestock.livestock.purchases.route_input_rows",
 		"validate": "frappe_livestock.livestock.birth.prepare_receipt",

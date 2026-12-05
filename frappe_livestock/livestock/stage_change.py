@@ -27,7 +27,9 @@ def expected_date(placement, stage) -> str:
 	return add_days(getdate(placement), cint(stage.end_week) * 7 - 1)
 
 
-def due_batches(on_date: str) -> list[dict]:
+def due_batches(on_date: str, suggest_slots: bool = True) -> list[dict]:
+	"""Growing batches whose stage move is due on `on_date`. Without `suggest_slots`, no free slot is
+	looked up for them (`suggested_slot` is None), so the query count doesn't grow with due batches."""
 	due = []
 	for project in frappe.get_all(
 		"Project",
@@ -52,21 +54,24 @@ def due_batches(on_date: str) -> list[dict]:
 				"to_item": stage.stage_item,
 				"expected_date": expected,
 				"next_role": next_role,
-				"suggested_slot": housing.free_slot(next_role, project.company) if next_role else None,
+				"suggested_slot": housing.free_slot(next_role, project.company)
+				if next_role and suggest_slots
+				else None,
 			}
 		)
 	return due
 
 
-def confirm(project: str, posting_date: str, slot: str | None = None) -> str:
+def confirm(project: str, posting_date: str, slot: str | None = None, request_key: str | None = None) -> str:
 	"""Book the move of `project` to its next stage; returns the Manufacture Stock Entry name.
 
-	All of it, or none of it: any failure rolls back to before the call.
+	All of it, or none of it: any failure rolls back to before the call. `request_key` is the
+	dashboard's retry key, stored on the Manufacture entry (spec §13.2).
 	"""
 	save_point = "livestock_stage_change"
 	frappe.db.savepoint(save_point)
 	try:
-		name = _confirm(project, posting_date, slot)
+		name = _confirm(project, posting_date, slot, request_key)
 	except Exception:
 		frappe.db.rollback(save_point=save_point)
 		raise
@@ -74,7 +79,7 @@ def confirm(project: str, posting_date: str, slot: str | None = None) -> str:
 	return name
 
 
-def _confirm(project: str, posting_date: str, slot: str | None) -> str:
+def _confirm(project: str, posting_date: str, slot: str | None, request_key: str | None = None) -> str:
 	batch = frappe.get_doc("Project", project)
 	if batch.livestock_status != "Growing":
 		frappe.throw(_("Batch {0} is not growing").format(project))
@@ -112,6 +117,7 @@ def _confirm(project: str, posting_date: str, slot: str | None) -> str:
 	_close_open_cards(wo.name, posting_date)
 	location = current_location(project)
 	entry = _manufacture_entry(batch, tpl, stage, wo, posting_date, target, location)
+	entry.livestock_request_key = request_key
 	entry.insert(ignore_permissions=True)
 	_check_loss(entry, wo)
 	entry.submit()
