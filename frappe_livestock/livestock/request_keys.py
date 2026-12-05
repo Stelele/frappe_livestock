@@ -10,7 +10,7 @@ so a repeat returns exactly the names that call returned.
 
 import frappe
 from frappe import _
-from frappe.utils import cint
+from frappe.utils import cint, getdate
 
 from frappe_livestock.livestock.purchases import chain_result
 
@@ -40,7 +40,7 @@ def _mortality_row(key: str) -> dict | None:
 	row = frappe.db.get_value(
 		"Livestock Mortality Log",
 		{"request_key": key, "parenttype": "Job Card"},
-		["parent", "qty"],
+		["parent", "qty", "date"],
 		as_dict=True,
 	)
 	if not row:
@@ -50,14 +50,17 @@ def _mortality_row(key: str) -> dict | None:
 		"action": "log_deaths",
 		"batch": batch,
 		"result": {"batch": batch, "name": row.parent},
-		"identity": {"qty": cint(row.qty)},
+		"identity": {"qty": cint(row.qty), "posting_date": str(getdate(row.date))},
 	}
 
 
 def _stock_entry(key: str) -> dict | None:
 	"""A selling batch's deaths (Material Issue) or a stage move (Manufacture)."""
 	entry = frappe.db.get_value(
-		"Stock Entry", {"livestock_request_key": key}, ["name", "project", "purpose"], as_dict=True
+		"Stock Entry",
+		{"livestock_request_key": key},
+		["name", "project", "purpose", "posting_date"],
+		as_dict=True,
 	)
 	if not entry:
 		return None
@@ -72,8 +75,17 @@ def _stock_entry(key: str) -> dict | None:
 		"action": "log_deaths",
 		"batch": entry.project,
 		"result": {"batch": entry.project, "name": entry.name},
-		"identity": {"qty": cint(qty)},
+		"identity": {"qty": cint(qty), "posting_date": str(getdate(entry.posting_date))},
 	}
+
+
+def clear_amended_key(doc, method=None):
+	"""Stock Entry before_insert: a desk amend copies the cancelled entry's retry key, which is unique.
+
+	The key belongs to the dashboard call that made the original; the endpoints never amend.
+	"""
+	if doc.get("amended_from"):
+		doc.livestock_request_key = None
 
 
 # each source finds the write that stored `key`, or None

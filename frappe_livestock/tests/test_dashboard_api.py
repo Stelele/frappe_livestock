@@ -687,6 +687,36 @@ class TestDashboardApi(ERPNextTestSuite):
 			frappe.db.count("Stock Entry", {"project": CODE, "purpose": "Material Issue", "docstatus": 1}), 1
 		)
 
+	def test_keyed_material_issue_can_be_amended_in_the_desk(self):
+		run_to_selling(500, "2026-12-01", "2026-12-29", "2027-01-19")
+		with freeze_time("2027-01-22 12:00:00"):
+			dashboard.log_deaths(CODE, 2, "k-amend")
+			name = frappe.db.get_value("Stock Entry", {"livestock_request_key": "k-amend"})
+			issue = frappe.get_doc("Stock Entry", name)
+			issue.cancel()
+			amended = frappe.copy_doc(issue)
+			amended.amended_from = issue.name
+			amended.docstatus = 0
+			amended.insert(ignore_permissions=True)
+			amended.submit()
+		self.assertFalse(amended.livestock_request_key)
+		self.assertEqual(frappe.db.get_value("Stock Entry", name, "livestock_request_key"), "k-amend")
+
+	def test_log_deaths_same_key_other_date_refused(self):
+		receive_chicks(500, "2026-12-01", rate=1.0)
+		with freeze_time("2026-12-03 12:00:00"):
+			dashboard.log_deaths(CODE, 3, "k-date", "2026-12-02")
+			self.assertRaisesRegex(
+				frappe.ValidationError,
+				"already used for a different request",
+				dashboard.log_deaths,
+				CODE,
+				3,
+				"k-date",
+				"2026-12-03",
+			)
+		self.assertEqual(len(self._death_rows()), 1)
+
 	def _buy_feed(self, qty, on):
 		with freeze_time(f"{on} 09:00:00"):
 			receipt = frappe.get_doc(

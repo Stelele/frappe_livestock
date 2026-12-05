@@ -557,9 +557,9 @@ def log_deaths(batch: str, qty, key: str, posting_date: str | None = None, reaso
 	_require(UI_ROLES)
 	_require_project(batch, "write")
 	key = validate_key(key)
-	if check_key(key, "log_deaths", batch, {"qty": flt(qty)}) is None:
-		if posting_date:
-			posting_date = str(_date_arg(posting_date, _("Posting date")))
+	# a malformed date is refused before the key is looked up, so it can't match a stored date
+	posting_date = str(_date_arg(posting_date, _("Posting date"))) if posting_date else today()
+	if check_key(key, "log_deaths", batch, {"qty": flt(qty), "posting_date": posting_date}) is None:
 		mortality.log_deaths(batch, qty, posting_date, reason or None, key)
 	return _today_object(batch)
 
