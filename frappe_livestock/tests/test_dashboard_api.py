@@ -523,7 +523,8 @@ class TestDashboardApi(ERPNextTestSuite):
 		)
 		sides = {s["side"]: s for h in past["housing"] for s in h["sides"]}
 		# Selling since 2027-01-19, the batch still holds its grow side
-		self.assertEqual(sides[grow_side]["batch"], CODE)
+		self.assertEqual((sides[grow_side]["batch"], sides[grow_side]["occupied"]), (CODE, True))
+		self.assertEqual({s["occupied"] for side, s in sides.items() if side != grow_side}, {False})
 		self.assertEqual({s["batch"] for side, s in sides.items() if side != grow_side}, {None})
 		self.assertEqual({s["resting_days"] for s in sides.values()}, {None})
 
@@ -553,6 +554,8 @@ class TestDashboardApi(ERPNextTestSuite):
 			return spy.call_count
 
 	def test_overview_query_count_does_not_grow(self):
+		# a batch that ends in the range, so the profit_completed path is counted
+		bare_batch("T-DASH-ENDED", "2026-10-01", "Completed", ended_on="2026-12-10")
 		days = ("2026-12-01", "2026-12-02", "2026-12-03")
 		for day in days:
 			receive_chicks(100, day, rate=1.0)
@@ -565,3 +568,21 @@ class TestDashboardApi(ERPNextTestSuite):
 		weekly = self._overview_queries("week")
 		self.assertEqual(one, three)
 		self.assertEqual(three, weekly)
+
+	def test_housing_hides_batches_the_user_cannot_read(self):
+		receive_chicks(500, "2026-12-01")
+		other = frappe.db.get_value("Project", {"project_name": "T-DASH-READABLE"}) or (
+			frappe.get_doc({"doctype": "Project", "project_name": "T-DASH-READABLE", "company": self.company})
+			.insert(ignore_permissions=True)
+			.name
+		)
+		user = make_fenced_user("lv-dash-restricted@example.com", ["Projects User"], [("Project", other)])
+
+		with as_user(user), freeze_time("2026-12-04 12:00:00"):
+			result = dashboard.farm_overview(self.company, "2026-12-01", "2026-12-04")
+
+		self.assertNotIn(CODE, json.dumps(result))
+		occupied = [s for h in result["housing"] for s in h["sides"] if s["occupied"]]
+		self.assertEqual(len(occupied), 1)
+		self.assertEqual((occupied[0]["batch"], occupied[0]["resting_days"]), (None, None))
+		self.assertEqual(result["cards"]["sides_occupied"]["value"], 1)

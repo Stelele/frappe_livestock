@@ -344,7 +344,7 @@ def _range_cards(company: str, farm: _Farm, period: dict) -> tuple[dict, dict]:
 	cards = {
 		"placed": placed,
 		"deaths": deaths,
-		"mortality_pct": round(deaths * 100 / base, 1) if base else 0,
+		"mortality_pct": round(deaths * 100 / base, 1) if base else 0.0,
 		"sold": cint(total("sold")),
 		"revenue": _money(total("revenue")),
 		"inputs_bought": _money(total("inputs_bought")),
@@ -363,7 +363,7 @@ def _profit_completed(farm: _Farm, period: dict) -> float:
 		if row.livestock_ended_on and period["from_date"] <= str(row.livestock_ended_on) <= period["to_date"]
 	]
 	if not ended:
-		return 0
+		return 0.0
 	names = [row.name for row in ended]
 	start = min(row.livestock_placement_date for row in ended)
 	# no cut-off: every document of the batch, as `batch_metrics` takes a finished batch's profit
@@ -407,7 +407,9 @@ def _charts(farm: _Farm, period: dict, grouping: str) -> dict:
 
 def _housing(company: str, occupied: dict, period: dict) -> list[dict]:
 	"""Each house (in the desk's order) with its sides, the batch holding each as of the period's end,
-	and the days an empty side has rested (None for a past period, spec §4.3)."""
+	and the days an empty side has rested (None for a past period, spec §4.3).
+
+	A batch the user may not read shows as occupied, without its code (spec §9, as the desk does)."""
 	houses = frappe.get_all(
 		"Warehouse",
 		filters={"livestock_house_role": ["is", "set"], "company": company, "is_group": 1},
@@ -423,13 +425,24 @@ def _housing(company: str, occupied: dict, period: dict) -> list[dict]:
 			order_by="name",
 		):
 			sides.setdefault(side.parent_warehouse, []).append(side)
+	occupants = list({batch for batch in occupied.values() if batch})
+	readable = (
+		set(frappe.get_list("Project", filters={"name": ["in", occupants]}, pluck="name"))
+		if occupants and frappe.has_permission("Project", "read")
+		else set()
+	)
 	on = today()
 
 	def side_row(side):
 		batch = occupied.get(side.name)
 		emptied = side.livestock_last_emptied_on
 		rested = date_diff(on, emptied) if emptied and not batch and not period["is_past"] else None
-		return {"side": side.name, "batch": batch, "resting_days": rested}
+		return {
+			"side": side.name,
+			"batch": batch if batch in readable else None,
+			"occupied": bool(batch),
+			"resting_days": rested,
+		}
 
 	return [
 		{
