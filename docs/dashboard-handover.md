@@ -199,6 +199,9 @@ Every batch on the farm at any time in the range, oldest placement first.
 ```
 
 - `as_of` holds whole-life figures up to the snapshot date.
+- `as_of.stage` is the desk's stage label: the stage item the batch is being grown **into**
+  (`Selling` once selling, `null` when cancelled). It is not the item the birds are held as; see
+  `weeks[].stage` and `stays[].stage` in 3.3. `as_of.location` is `null` once the batch sold out.
 - `ended_on` is `null` when the batch ended after `period.as_of`: it is snapshot-relative. Use today's
   call to learn the real end date.
 - `in_period` holds what happened inside `from_date..to_date`.
@@ -250,6 +253,10 @@ cover the batch's whole life. Hand it the `batch` code from 3.2.
   past period; that is why this example has `null` while `tasks_total` is a number.
 - `weeks[].photos` is a count; link to the Job Card in ERPNext to see them.
 - `stays` is where the batch lived, oldest first; `to` is `null` for the current stay.
+- `weeks[].stage` and `stays[].stage` are the stock item the birds were **held as** (e.g.
+  `T-Day-Old Chick` in the brooder), while `batch.as_of.stage` is the item they are being grown into
+  (`T-Broiler Grower`). Label them differently on one page. An upcoming week has `stage` and
+  `location` `null`.
 - `daily` covers the overlap of the range and the batch's life, one row per day, `alive` at the
   day's end.
 
