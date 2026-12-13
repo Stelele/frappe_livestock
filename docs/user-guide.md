@@ -219,6 +219,10 @@ Sell at the POS or on a Sales Invoice with **Update Stock** ticked, as usual. Yo
 pick a batch. The oldest batch's birds are sold first, and each invoice row is linked to its
 batch so the revenue counts towards it.
 
+The price is the final bird item's price on your selling price list (Standard Selling unless
+Selling Settings names another). Set it on the Item Price as usual, or from the dashboard's
+**Batches** page with **Bird prices**. One price covers every batch of that template.
+
 ![A batch while selling: birds left, sold, revenue and profit](images/batch-selling.png)
 
 Deaths while selling are logged the same way, with **Log mortality** on the batch.
@@ -255,7 +259,7 @@ an empty side has rested.
 | Confirm a move | **Manufacturing User**, Stock Manager or System Manager |
 | Change templates, houses or settings | System Manager (or the roles that manage those doctypes) |
 | See the dashboard livestock pages | **Awesome Dashboard User** role |
-| Log deaths, confirm moves or make livestock purchases from the dashboard | **Awesome Dashboard User** role |
+| Log deaths, confirm moves, make livestock purchases or set bird prices from the dashboard | **Awesome Dashboard User** role |
 
 Users only see batches whose Project they are allowed to read.
 
