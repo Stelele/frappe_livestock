@@ -36,7 +36,9 @@ def set_rate(item_code: str, price_list: str, rate: float) -> None:
 
 	Callers check who may set it: the purchase that paid this rate, or the bird-price method.
 	"""
-	name = frappe.db.get_value("Item Price", _general(item_code, price_list), "name")
+	# lock the price row so two writers update it one after the other; ERPNext's own duplicate
+	# check refuses a second general price for the item when both find none
+	name = frappe.db.get_value("Item Price", _general(item_code, price_list), "name", for_update=True)
 	if name:
 		doc = frappe.get_doc("Item Price", name)
 		if flt(doc.price_list_rate) == flt(rate):
