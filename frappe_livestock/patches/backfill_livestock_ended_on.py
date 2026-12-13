@@ -16,6 +16,9 @@ def execute():
 			"module": "Frappe Livestock",
 		},
 	)
+	# a site upgraded from the pre-rewrite app has no batch status yet, so no batch can be Completed
+	if not frappe.db.has_column("Project", "livestock_status"):
+		return
 	for project in frappe.get_all(
 		"Project",
 		filters={"livestock_status": "Completed", "livestock_ended_on": ["is", "not set"]},
