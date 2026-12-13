@@ -1,5 +1,6 @@
 import frappe
 from erpnext.tests.utils import ERPNextTestSuite
+from frappe.tests.classes.context_managers import freeze_time
 
 from frappe_livestock.api import batch as batch_api
 from frappe_livestock.livestock import purchases
@@ -90,7 +91,9 @@ class TestPurchases(ERPNextTestSuite):
 		row = self._purchase(item="T-Broiler")
 		self.assertFalse(row.project)
 
+	@freeze_time("2026-12-04 12:00:00")
 	def test_active_batches_label_and_api(self):
+		# the label's week counts from placement to today: pin today inside week 1
 		receive_chicks(100, "2026-11-30")
 		frappe.db.set_single_value("Livestock Settings", "company", self.setup["company"])
 		(entry,) = purchases.active_batches(self.setup["company"])
