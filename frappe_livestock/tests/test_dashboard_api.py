@@ -461,11 +461,13 @@ class TestDashboardApi(ERPNextTestSuite):
 			weekly = dashboard.farm_overview(self.company, "2027-01-01", "2027-01-31", grouping="week")
 			daily = dashboard.farm_overview(self.company, "2027-01-01", "2027-01-31", grouping="day")
 			monthly = dashboard.farm_overview(self.company, "2027-01-01", "2027-01-31", grouping="month")
+		with freeze_time("2027-06-01 12:00:00"):
 			quarterly = dashboard.farm_overview(self.company, "2027-02-10", "2027-05-31", grouping="quarter")
 
 		charts = weekly["charts"]
-		# weeks start on Sunday; the first one is the Sunday on or before 2027-01-01
-		sundays = ["2026-12-27", "2027-01-03", "2027-01-10", "2027-01-17", "2027-01-24", "2027-01-31"]
+		# weeks start on Sunday; the first one is the Sunday on or before 2027-01-01, the last holds
+		# today (2027-01-25): the week of 2027-01-31 is still to come, so it has no point
+		sundays = ["2026-12-27", "2027-01-03", "2027-01-10", "2027-01-17", "2027-01-24"]
 		self.assertEqual(
 			charts["deaths"], [{"period": s, "value": 2 if s == "2027-01-17" else 0} for s in sundays]
 		)
@@ -484,18 +486,32 @@ class TestDashboardApi(ERPNextTestSuite):
 		# end of each week, never past today
 		self.assertEqual(
 			charts["alive"],
-			[{"period": s, "value": v} for s, v in zip(sundays, [497, 497, 497, 395, 395, 395], strict=True)],
+			[{"period": s, "value": v} for s, v in zip(sundays, [497, 497, 497, 395, 395], strict=True)],
 		)
 
-		self.assertEqual(len(daily["charts"]["deaths"]), 31)
+		self.assertEqual(len(daily["charts"]["deaths"]), 25)
 		self.assertEqual(daily["charts"]["deaths"][0]["period"], "2027-01-01")
 		by_day = {row["period"]: row["value"] for row in daily["charts"]["alive"]}
-		self.assertEqual((by_day["2027-01-21"], by_day["2027-01-22"], by_day["2027-01-31"]), (497, 395, 395))
+		self.assertEqual((by_day["2027-01-21"], by_day["2027-01-22"], by_day["2027-01-25"]), (497, 395, 395))
+		self.assertNotIn("2027-01-26", by_day)
 		self.assertEqual(monthly["charts"]["deaths"], [{"period": "2027-01-01", "value": 2}])
 		self.assertEqual(
 			[row["period"] for row in quarterly["charts"]["deaths"]], ["2027-01-01", "2027-04-01"]
 		)
 		json.dumps(weekly)
+
+	def test_charts_ignore_flows_after_today(self):
+		# the seeded deaths and sale (2027-01-17..22) are after this "today": they have no bucket yet
+		self._seed()
+		with freeze_time("2027-01-12 12:00:00"):
+			charts = dashboard.farm_overview(self.company, "2027-01-01", "2027-01-31", grouping="week")[
+				"charts"
+			]
+		self.assertEqual(
+			[row["period"] for row in charts["deaths"]], ["2026-12-27", "2027-01-03", "2027-01-10"]
+		)
+		self.assertEqual(sum(row["value"] for row in charts["deaths"]), 0)
+		self.assertEqual(sum(row["qty"] for row in charts["sold"]), 0)
 
 	def test_unknown_grouping_refused(self):
 		self.assertRaises(

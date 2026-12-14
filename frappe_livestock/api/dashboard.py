@@ -272,8 +272,12 @@ def _bucket_start(day: date, grouping: str) -> date:
 
 
 def _buckets(period: dict, grouping: str) -> list[tuple[date, date]]:
-	"""(first date, last date) of every bucket the range touches; the first may start before it."""
-	start, end = _bucket_start(getdate(period["from_date"]), grouping), getdate(period["to_date"])
+	"""(first date, last date) of every bucket from the range's start to `as_of`.
+
+	The first may start before the range. Buckets after `as_of` (today, for a range that runs on)
+	are left out: they have nothing to show yet, and `alive` would only repeat today's count.
+	"""
+	start, end = _bucket_start(getdate(period["from_date"]), grouping), getdate(period["as_of"])
 	buckets = []
 	while start <= end:
 		if grouping == "day":
@@ -387,7 +391,7 @@ def _profit_completed(farm: _Farm, period: dict) -> float:
 
 
 def _charts(farm: _Farm, period: dict, grouping: str) -> dict:
-	"""Zero-filled series per bucket over the range; `alive` at each bucket's end (never past `as_of`)."""
+	"""Zero-filled series per bucket up to `as_of`; `alive` at each bucket's end (never past `as_of`)."""
 	buckets = _buckets(period, grouping)
 	totals = {
 		start: {"deaths": 0, "sold": 0, "revenue": 0.0, "inputs_bought": 0.0} for start, _end in buckets
@@ -397,7 +401,8 @@ def _charts(farm: _Farm, period: dict, grouping: str) -> dict:
 		if project not in names:
 			continue
 		for on, moved in days.items():
-			if period["from_date"] <= on <= period["to_date"]:
+			# up to `as_of`, as the buckets are: a flow dated after today has no bucket yet
+			if period["from_date"] <= on <= period["as_of"]:
 				bucket = totals[_bucket_start(getdate(on), grouping)]
 				for key in bucket:
 					bucket[key] += moved[key]
