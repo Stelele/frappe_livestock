@@ -164,8 +164,9 @@ GET frappe_livestock.api.dashboard.farm_overview
 - `housing[].sides[].resting_days` is the days an empty side has rested, or `null` (past period,
   occupied side, or never emptied). A side whose batch the caller may not read shows `"batch": null`
   while `occupied` stays true.
-- Charts are zero-filled over the whole range. Weeks start on Sunday and are keyed by the bucket's
-  first date. `alive` is the end-of-bucket snapshot, never past `as_of`.
+- Charts are zero-filled from the range's start to `as_of`: a range that runs past today stops at
+  the bucket holding today, with no points for the days still to come. Weeks start on Sunday and
+  are keyed by the bucket's first date. `alive` is the end-of-bucket snapshot, never past `as_of`.
 
 ### 3.2 `batches_in_period`
 
@@ -586,7 +587,7 @@ The three period reads (`farm_overview`, `batches_in_period`, `batch_detail`) ha
 | `move_preview.next_role` / `suggested_side` | the move is to selling / no side is free |
 | a purchase's `batch` | an input-only purchase started no batch |
 
-Charts are zero-filled across the range, so a quiet bucket is `0`, not `null`.
+Charts are zero-filled up to `as_of`, so a quiet bucket is `0`, not `null`; a future bucket is absent.
 
 ---
 
