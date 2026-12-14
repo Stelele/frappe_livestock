@@ -128,6 +128,24 @@ class TestDashboardPurchase(ERPNextTestSuite):
 		self.assertEqual(pi["T-Feed"].project, code)
 		self.assertAlmostEqual(batch_metrics(code)["cost_to_date"], 220)
 
+	def test_chick_purchase_needs_no_default_warehouse(self):
+		# a live site may set no default warehouse anywhere: the order must name the side itself
+		frappe.db.set_single_value("Stock Settings", "default_warehouse", None)
+		frappe.db.delete("Item Default", {"parent": ["in", ["T-Day-Old Chick", "T-Feed"]]})
+		frappe.clear_cache()
+		result = self._buy(
+			[
+				{"item_code": "T-Day-Old Chick", "qty": 200, "rate": 1},
+				{"item_code": "T-Feed", "qty": 10, "rate": 2},
+			],
+			"no-defaults",
+		)
+		slot = frappe.db.get_value("Project", result["batch"], "livestock_slot")
+		for doctype in ("Purchase Order", "Purchase Receipt"):
+			rows = self._rows(doctype, result[CHAIN[doctype]])
+			self.assertEqual(rows["T-Day-Old Chick"].warehouse, slot)
+			self.assertEqual(rows["T-Feed"].warehouse, slot)
+
 	def test_backdated_purchase_dates_batch_and_ledger(self):
 		result = self._buy(
 			[{"item_code": "T-Day-Old Chick", "qty": 100, "rate": 1}], "backdated", "2026-12-01"
