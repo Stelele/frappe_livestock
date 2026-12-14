@@ -500,6 +500,19 @@ class TestDashboardApi(ERPNextTestSuite):
 		)
 		json.dumps(weekly)
 
+	def test_charts_ignore_flows_after_today(self):
+		# the seeded deaths and sale (2027-01-17..22) are after this "today": they have no bucket yet
+		self._seed()
+		with freeze_time("2027-01-12 12:00:00"):
+			charts = dashboard.farm_overview(self.company, "2027-01-01", "2027-01-31", grouping="week")[
+				"charts"
+			]
+		self.assertEqual(
+			[row["period"] for row in charts["deaths"]], ["2026-12-27", "2027-01-03", "2027-01-10"]
+		)
+		self.assertEqual(sum(row["value"] for row in charts["deaths"]), 0)
+		self.assertEqual(sum(row["qty"] for row in charts["sold"]), 0)
+
 	def test_unknown_grouping_refused(self):
 		self.assertRaises(
 			frappe.ValidationError,

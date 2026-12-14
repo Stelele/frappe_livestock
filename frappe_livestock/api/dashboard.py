@@ -401,7 +401,8 @@ def _charts(farm: _Farm, period: dict, grouping: str) -> dict:
 		if project not in names:
 			continue
 		for on, moved in days.items():
-			if period["from_date"] <= on <= period["to_date"]:
+			# up to `as_of`, as the buckets are: a flow dated after today has no bucket yet
+			if period["from_date"] <= on <= period["as_of"]:
 				bucket = totals[_bucket_start(getdate(on), grouping)]
 				for key in bucket:
 					bucket[key] += moved[key]
