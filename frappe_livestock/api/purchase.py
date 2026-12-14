@@ -321,7 +321,21 @@ def _submit(doc):
 	return doc
 
 
+def _new_batch_slot(plan) -> str | None:
+	"""The side the chicks will be placed in: the receipt claims it, but the order must name it.
+
+	ERPNext wants a warehouse on every stock row of a Purchase Order, and a site may have no default
+	to fill one in. On an amend the old chain is cancelled by now, so its side is free again.
+	"""
+	chicks = next((row for row in plan["rows"] if row["kind"] == "chicks"), None)
+	if not chicks:
+		return None
+	tpl = frappe.get_cached_doc("Livestock Template", chicks["template"])
+	return housing.pick_free_slot(tpl.stages[0].house_role, plan["company"], on_date=plan["on"])
+
+
 def _purchase_order(plan):
+	slot = _new_batch_slot(plan)
 	return _submit(
 		frappe.get_doc(
 			{
@@ -338,6 +352,8 @@ def _purchase_order(plan):
 						"schedule_date": plan["on"],
 						# chick rows and inputs of a new batch have none yet: the receipt places them
 						"project": row["batch"],
+						# a named batch's rows are routed to its location by `route_input_rows`
+						"warehouse": None if row["batch"] else slot,
 					}
 					for row in plan["rows"]
 				],
