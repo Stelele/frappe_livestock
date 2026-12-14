@@ -484,3 +484,66 @@ class TestDashboardPurchase(ERPNextTestSuite):
 				[{"item_code": "T-Feed", "qty": qty, "rate": 2, "batch": FIRST}], "must be a number"
 			)
 		self._refused([{"item_code": "T-Feed", "qty": 1, "rate": False, "batch": FIRST}], "must be a number")
+
+	def _buying_rate(self, item_code):
+		return frappe.db.get_value(
+			"Item Price", {"item_code": item_code, "price_list": "Standard Buying"}, "price_list_rate"
+		)
+
+	def test_purchase_saves_buying_rates(self):
+		# like the general purchase: each row's rate becomes the item's buying price
+		receive_chicks(100, "2026-11-30")
+		frappe.db.delete("Item Price", {"item_code": ["in", ["T-Feed", "T-Medicine", "T-Day-Old Chick"]]})
+		frappe.get_doc(
+			{
+				"doctype": "Item Price",
+				"item_code": "T-Feed",
+				"price_list": "Standard Buying",
+				"price_list_rate": 9,
+			}
+		).insert()
+		old = self._buy(
+			[
+				{"item_code": "T-Feed", "qty": 10, "rate": 2.5, "batch": FIRST},
+				{"item_code": "T-Medicine", "qty": 1, "rate": 0, "batch": FIRST},
+			],
+			"prices",
+		)
+		self.assertEqual(self._buying_rate("T-Feed"), 2.5)
+		self.assertEqual(
+			frappe.db.count("Item Price", {"item_code": "T-Feed", "price_list": "Standard Buying"}), 1
+		)
+		# a free row is not a price
+		self.assertIsNone(self._buying_rate("T-Medicine"))
+		purchase.amend_livestock_purchase(
+			old["purchase_invoice"],
+			self.company,
+			self.supplier,
+			[{"item_code": "T-Feed", "qty": 10, "rate": 3, "batch": FIRST}],
+			"prices-amend",
+		)
+		self.assertEqual(self._buying_rate("T-Feed"), 3)
+		self._buy([{"item_code": "T-Day-Old Chick", "qty": 100, "rate": 0.85}], "prices-chicks")
+		self.assertEqual(self._buying_rate("T-Day-Old Chick"), 0.85)
+		items = {row["item_code"]: row for row in purchase.livestock_purchase_items(self.company)}
+		self.assertEqual(items["T-Feed"]["buying_rate"], 3)
+		self.assertEqual(items["T-Day-Old Chick"]["buying_rate"], 0.85)
+		self.assertIsNone(items["T-Medicine"]["buying_rate"])
+
+	def test_failed_purchase_keeps_old_buying_rate(self):
+		receive_chicks(100, "2026-11-30")
+		frappe.db.delete("Item Price", {"item_code": "T-Feed"})
+		frappe.get_doc(
+			{
+				"doctype": "Item Price",
+				"item_code": "T-Feed",
+				"price_list": "Standard Buying",
+				"price_list_rate": 9,
+			}
+		).insert()
+		with mock.patch.object(
+			purchase, "_payment_entry", side_effect=frappe.ValidationError("payment failed")
+		):
+			with self.assertRaises(frappe.ValidationError):
+				self._buy([{"item_code": "T-Feed", "qty": 10, "rate": 2, "batch": FIRST}], "prices-failed")
+		self.assertEqual(self._buying_rate("T-Feed"), 9)

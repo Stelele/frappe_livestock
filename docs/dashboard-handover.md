@@ -29,7 +29,7 @@ The methods live in two modules:
 
 | Module | Methods |
 | --- | --- |
-| `frappe_livestock.api.dashboard` | `farm_overview`, `batches_in_period`, `batch_detail`, `log_deaths`, `move_preview`, `confirm_move` |
+| `frappe_livestock.api.dashboard` | `farm_overview`, `batches_in_period`, `batch_detail`, `log_deaths`, `move_preview`, `confirm_move`, `bird_prices`, `set_bird_price` |
 | `frappe_livestock.api.purchase` | `livestock_purchase_items`, `purchase_batches`, `create_livestock_purchase`, `amend_livestock_purchase`, `cancel_livestock_purchase` |
 
 ### 1.1 The purchase flow
@@ -271,13 +271,15 @@ The items the livestock modal may offer. `kind` is `chicks` or `input`.
 
 ```json
 [
-  {"item_code": "T-Day-Old Chick", "item_name": "T-Day-Old Chick", "kind": "chicks", "template": "T-Broiler", "stock_uom": "Nos"},
-  {"item_code": "T-Feed", "item_name": "T-Feed", "kind": "input", "template": "T-Broiler", "stock_uom": "Nos"},
-  {"item_code": "T-Medicine", "item_name": "T-Medicine", "kind": "input", "template": "T-Broiler", "stock_uom": "Nos"}
+  {"item_code": "T-Day-Old Chick", "item_name": "T-Day-Old Chick", "kind": "chicks", "template": "T-Broiler", "stock_uom": "Nos", "buying_rate": 0.85},
+  {"item_code": "T-Feed", "item_name": "T-Feed", "kind": "input", "template": "T-Broiler", "stock_uom": "Nos", "buying_rate": 22.0},
+  {"item_code": "T-Medicine", "item_name": "T-Medicine", "kind": "input", "template": "T-Broiler", "stock_uom": "Nos", "buying_rate": null}
 ]
 ```
 
-`template` is `null` on a shared input item. `stock_uom` is for display.
+`template` is `null` on a shared input item. `stock_uom` is for display. `buying_rate` is the item's
+current price on the buying price list (§3.11), or `null` when it has none: start a new row's rate
+from it, as the general purchase form does.
 
 ```
 GET frappe_livestock.api.purchase.purchase_batches
@@ -329,6 +331,9 @@ lands where its batch is. Returns the chain's names and the batch the chicks sta
 - A chick purchase is refused when the first house has no free side.
 - Duplicate supplier invoice numbers are refused.
 - The Purchase Invoice gets `livestock_purchase = 1`.
+- Each row with a rate above 0 saves that rate as the item's buying price (§3.11), as
+  awesome_dashboard's purchase does. An amend does the same with its new rates; a refused or failed
+  call leaves the old price.
 
 ### 3.6 `amend_livestock_purchase`
 
@@ -456,15 +461,50 @@ Books the move and returns the batch object from 3.2, as of today.
 `posting_date` may not be in the future. `side` is required when `next_role` is set and must be one
 of `free_sides`; it must be omitted for the move to selling.
 
-### 3.11 Retries
+### 3.11 Prices and `bird_prices` / `set_bird_price`
 
-Every write except `cancel_livestock_purchase` takes a `key` (the caller's id for that action,
+Prices use the price lists awesome_dashboard uses: the buying list set in Buying Settings and the
+selling list set in Selling Settings, or ERPNext's Standard Buying and Standard Selling when those
+are empty. A price is the list's general Item Price for the item (no customer or supplier).
+
+```
+GET frappe_livestock.api.dashboard.bird_prices
+  company
+```
+
+The selling price of each bird the company sells: each of its templates' final stage item, which
+the till sells from the selling warehouse. One price covers every batch of that template.
+
+```json
+{
+  "price_list": "Standard Selling",
+  "currency": "USD",
+  "birds": [
+    {"template": "T-Broiler", "item_code": "T-Broiler", "item_name": "T-Broiler", "rate": 6.0}
+  ]
+}
+```
+
+`rate` is `null` for a bird with no price yet.
+
+```
+POST frappe_livestock.api.dashboard.set_bird_price
+  company, item_code, rate
+```
+
+Sets the bird's selling price and returns its `birds` row. `rate` must be more than 0. Setting the
+same price again changes nothing, so it takes no `key`. The till's POS Profile must use the same
+selling price list for the price to show at the till.
+
+### 3.12 Retries
+
+Every write except `cancel_livestock_purchase` and `set_bird_price` takes a `key` (the caller's id for that action,
 1–100 characters). Store it on the action, not the form: a retry with the same key returns the
 first call's result and writes nothing. Reusing a key for a different batch or action is refused.
 The repeat call returns exactly the first response — for `log_deaths` the example above, unchanged,
 even though no second death was recorded.
 
-### 3.12 Errors
+### 3.13 Errors
 
 Frappe returns HTTP 417 for a validation error and 403 for a permission error. The response's
 `exc_type`/message carries the text below. Show it to the user; the messages are written for them.
@@ -495,6 +535,8 @@ Frappe returns HTTP 417 for a validation error and 403 for a permission error. T
 | chick purchase | no free side | `No free slot in house role T-Brooder` |
 | `cancel_livestock_purchase` / `amend_livestock_purchase` | general purchase | `ACC-PINV-2026-00006: this is a general purchase` |
 | `cancel_livestock_purchase` / `amend_livestock_purchase` | not submitted | `Purchase Invoice ACC-PINV-2026-00006 is not submitted` |
+| `set_bird_price` | not one of the company's birds | `T-Feed is not a bird Njeremoto Enterprises sells` |
+| `set_bird_price` | 0, negative or not a number | `The price for T-Broiler must be a number more than 0` |
 | keyed writes | key reused differently | `Request key doc-log-deaths-1 was already used for a different request` |
 | keyed writes | key missing/too long | `A request key of 1 to 100 characters is required` |
 
@@ -565,6 +607,7 @@ Suggestions, not layout decisions.
 | Daily chart or table | `batch_detail.daily`. |
 | Purchase item picker | `livestock_purchase_items`. |
 | Purchase batch picker | `purchase_batches`. |
+| Bird prices dialog | `bird_prices`, saving each change with `set_bird_price`. |
 
 The `period` block labels the page; `is_past` decides whether to hide the live-only buttons.
 
@@ -586,6 +629,7 @@ Writes go beyond read access:
 | --- | --- |
 | `log_deaths` | Manufacturing User, Manufacturing Manager, Stock User or System Manager; write on the Project |
 | `move_preview`, `confirm_move` | Manufacturing User, Stock Manager or System Manager; write on the Project |
+| `bird_prices`, `set_bird_price` | Sales Manager, Sales Master Manager or System Manager; read on the Company |
 | purchase methods | **Purchase Manager, Stock User, Accounts User and Projects User — plus Manufacturing User for chick purchases and for cancel/amend.** System Manager alone is not enough: the endpoint refuses up front and names the missing roles. |
 
 **The Awesome Dashboard User role covers everything on its own**: it is enough for every read and

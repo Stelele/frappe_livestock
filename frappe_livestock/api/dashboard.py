@@ -6,6 +6,7 @@ figures count what happened inside `from_date..to_date` (spec §4). Dates are `Y
 and money is in company currency, rounded to 2 decimals.
 """
 
+import math
 import re
 from bisect import bisect_right
 from datetime import date, timedelta
@@ -22,7 +23,7 @@ from frappe_livestock.api.batch import (
 	_require_project,
 	_template_weeks,
 )
-from frappe_livestock.livestock import history, mortality, stage_change, week_cards
+from frappe_livestock.livestock import history, mortality, prices, stage_change, week_cards
 from frappe_livestock.livestock.dashboard_role import has_dashboard_role
 from frappe_livestock.livestock.metrics import batch_metrics, cost_as_of, daily_flows, period_flows
 from frappe_livestock.livestock.reminders import reminder_days_setting
@@ -633,3 +634,70 @@ def confirm_move(batch: str, posting_date: str, key: str, side: str | None = Non
 		# the domain refuses a future posting date with the desk's message
 		stage_change.confirm(batch, posting_date, side, key)
 	return _today_object(batch)
+
+
+# Who may see and set the birds' selling price; the dashboard role may too.
+PRICE_ROLES = {"Sales Manager", "Sales Master Manager", "System Manager"}
+
+
+def _company_birds(company: str) -> list[dict]:
+	"""Each of the company's templates and its final stage's item: what the till sells."""
+	if not company or not frappe.db.exists("Company", company):
+		frappe.throw(_("Company {0} does not exist").format(company or ""))
+	frappe.has_permission("Company", "read", company, throw=True)
+	birds = []
+	for name in frappe.get_all("Livestock Template", pluck="name", order_by="name"):
+		tpl = frappe.get_cached_doc("Livestock Template", name)
+		if not tpl.stages or frappe.db.get_value("Warehouse", tpl.selling_warehouse, "company") != company:
+			continue
+		item_code = tpl.stages[-1].stage_item
+		birds.append(
+			{
+				"template": tpl.name,
+				"item_code": item_code,
+				"item_name": frappe.get_cached_value("Item", item_code, "item_name"),
+			}
+		)
+	return birds
+
+
+def _bird_row(bird: dict, price_list: str) -> dict:
+	return {**bird, "rate": prices.get_rate(bird["item_code"], price_list)}
+
+
+@frappe.whitelist(methods=["GET"])
+def bird_prices(company: str) -> dict:
+	"""The selling price of each bird the company sells, on the selling price list the till reads.
+
+	`rate` is null for a bird with no price yet.
+	"""
+	_require_dashboard(PRICE_ROLES)
+	price_list = prices.selling_price_list()
+	return {
+		"price_list": price_list,
+		"currency": frappe.db.get_value("Price List", price_list, "currency"),
+		"birds": [_bird_row(bird, price_list) for bird in _company_birds(company)],
+	}
+
+
+@frappe.whitelist(methods=["POST"])
+def set_bird_price(company: str, item_code: str, rate) -> dict:
+	"""Set a bird's selling price (more than 0); returns its `bird_prices` row.
+
+	Setting the same price twice changes nothing, so a retry needs no key.
+	"""
+	_require_dashboard(PRICE_ROLES)
+	bird = next((b for b in _company_birds(company) if b["item_code"] == item_code), None)
+	if not bird:
+		frappe.throw(_("{0} is not a bird {1} sells").format(item_code, company))
+	number = None
+	if not isinstance(rate, bool):
+		try:
+			number = float(rate)
+		except (TypeError, ValueError):  # fmt: skip
+			pass
+	if number is None or not math.isfinite(number) or number <= 0:
+		frappe.throw(_("The price for {0} must be a number more than 0").format(bird["item_name"]))
+	price_list = prices.selling_price_list()
+	prices.set_rate(item_code, price_list, number)
+	return _bird_row(bird, price_list)

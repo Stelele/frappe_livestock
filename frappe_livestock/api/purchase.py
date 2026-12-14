@@ -20,7 +20,7 @@ from frappe import _
 from frappe.utils import cint, flt, getdate, today
 
 from frappe_livestock.api.dashboard import _date_arg
-from frappe_livestock.livestock import birth, housing, purchases, request_keys
+from frappe_livestock.livestock import birth, housing, prices, purchases, request_keys
 from frappe_livestock.livestock.dashboard_role import has_dashboard_role
 from frappe_livestock.livestock.purchases import chain_result
 
@@ -463,7 +463,19 @@ def _build_chain(plan: dict, key: str, amended_from: str | None = None) -> dict:
 			)
 		)
 	_payment_entry(pi, plan["on"])
+	_save_buying_rates(plan["rows"])
 	return chain_result(pi.name)
+
+
+def _save_buying_rates(rows: list[dict]) -> None:
+	"""Each paid row's rate becomes the item's buying price, as awesome_dashboard's purchase does.
+
+	Inside the chain's savepoint, so a refused or failed purchase keeps the old price.
+	"""
+	price_list = prices.buying_price_list()
+	for row in rows:
+		if row["rate"] > 0:
+			prices.set_rate(row["item_code"], price_list, row["rate"])
 
 
 def _cancel_chain(chain: dict) -> list[str]:
@@ -564,7 +576,8 @@ def amend_livestock_purchase(
 def livestock_purchase_items(company: str) -> list[dict]:
 	"""Items a livestock purchase may carry: each template's chicks, and its input groups' items.
 
-	An input item shared by several templates is listed once, with `template` null.
+	An input item shared by several templates is listed once, with `template` null. `buying_rate`
+	is the item's current buying price (null when it has none), for the form to start from.
 	"""
 	_require_roles()
 	_require_company(company)
@@ -590,6 +603,7 @@ def livestock_purchase_items(company: str) -> list[dict]:
 		fields=["name", "item_name", "item_group", "stock_uom"],
 		order_by="item_name, name",
 	)
+	price_list = prices.buying_price_list()
 	result = []
 	for item in items:
 		if item.name in chick_items:
@@ -604,6 +618,7 @@ def livestock_purchase_items(company: str) -> list[dict]:
 				"kind": kind,
 				"template": template,
 				"stock_uom": item.stock_uom,
+				"buying_rate": prices.get_rate(item.name, price_list),
 			}
 		)
 	return result
